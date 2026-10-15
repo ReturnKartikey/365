@@ -13,8 +13,7 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Check, AlertCircle, Music, Clock, Play, Pause, ExternalLink, Sparkles, X } from 'lucide-react-native';
+import { Check, AlertCircle, Clock, Play, Pause, ExternalLink, Sparkles, X } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { useAuth } from '../../src/services/AuthContext';
 import { SongDataService } from '../../src/services/SongDataService';
@@ -26,7 +25,6 @@ import type { Song, Submission } from '@365/core';
 export default function SubmitScreen() {
   const { colors, typography, shapes } = useTheme();
   const { user, signInWithGoogle } = useAuth();
-  const router = useRouter();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Song[]>([]);

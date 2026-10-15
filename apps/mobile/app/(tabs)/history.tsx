@@ -11,7 +11,7 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ExternalLink, X, Calendar, Play, Pause } from 'lucide-react-native';
+import { ExternalLink, X, Play, Pause } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { SongDataService } from '../../src/services/SongDataService';
 import { GlobalAudioService } from '../../src/services/AudioService';
@@ -31,6 +31,10 @@ export default function HistoryScreen() {
         setHistoryItems(items);
       }
     });
+
+    return () => {
+      GlobalAudioService.stop().catch(() => {});
+    };
   }, []);
 
   const handleListen = async (song: DailySong) => {

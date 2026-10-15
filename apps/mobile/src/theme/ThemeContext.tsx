@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useMemo, useEffect } from 'react';
+import React, { createContext, useContext, useState, useMemo } from 'react';
 import { useColorScheme } from 'react-native';
 import type { M3ColorScheme } from './m3Tokens';
 import { M3Shapes, M3Typography, M3Motion } from './m3Tokens';
@@ -41,20 +41,23 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return generateM3ColorScheme(seedColor, isDark);
   }, [seedColor, isDark]);
 
+  const contextValue = useMemo<ThemeContextType>(
+    () => ({
+      colors,
+      shapes: M3Shapes,
+      typography: M3Typography,
+      motion: M3Motion,
+      mode,
+      setMode,
+      seedColor,
+      setSeedColor,
+      isDark,
+    }),
+    [colors, mode, seedColor, setSeedColor, isDark]
+  );
+
   return (
-    <ThemeContext.Provider
-      value={{
-        colors,
-        shapes: M3Shapes,
-        typography: M3Typography,
-        motion: M3Motion,
-        mode,
-        setMode,
-        seedColor,
-        setSeedColor,
-        isDark,
-      }}
-    >
+    <ThemeContext.Provider value={contextValue}>
       {children}
     </ThemeContext.Provider>
   );

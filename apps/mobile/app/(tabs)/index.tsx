@@ -25,7 +25,7 @@ export default function TodayScreen() {
   const router = useRouter();
 
   const [todayData, setTodayData] = useState<DailySong>(SongDataService.getTodaySong());
-  const [isNewRelease, setIsNewRelease] = useState(true);
+  const isNewRelease = todayData?.date === new Date().toISOString().split('T')[0];
   const [isLiked, setIsLiked] = useState(false);
 
   useEffect(() => {

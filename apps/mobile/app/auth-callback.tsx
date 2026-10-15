@@ -12,6 +12,7 @@ export default function AuthCallbackScreen() {
 
   useEffect(() => {
     let isMounted = true;
+    let redirectTimer: NodeJS.Timeout | null = null;
 
     const processAuth = async () => {
       try {
@@ -24,7 +25,7 @@ export default function AuthCallbackScreen() {
 
           // Case 1: Implicit grant with hash tokens
           if (hashParams.access_token && hashParams.refresh_token) {
-            const { data, error } = await supabase.auth.setSession({
+            const { error } = await supabase.auth.setSession({
               access_token: hashParams.access_token as string,
               refresh_token: hashParams.refresh_token as string,
             });
@@ -39,7 +40,7 @@ export default function AuthCallbackScreen() {
 
           // Case 2: PKCE authorization code grant
           if (searchParams.code) {
-            const { data, error } = await supabase.auth.exchangeCodeForSession(
+            const { error } = await supabase.auth.exchangeCodeForSession(
               searchParams.code as string
             );
 
@@ -59,7 +60,7 @@ export default function AuthCallbackScreen() {
           router.replace('/(tabs)');
         } else {
           // No tokens found, wait briefly and redirect to welcome
-          setTimeout(() => {
+          redirectTimer = setTimeout(() => {
             if (isMounted) router.replace('/welcome');
           }, 1200);
         }
@@ -76,6 +77,7 @@ export default function AuthCallbackScreen() {
 
     return () => {
       isMounted = false;
+      if (redirectTimer) clearTimeout(redirectTimer);
     };
   }, []);
 

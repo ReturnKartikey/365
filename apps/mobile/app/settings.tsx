@@ -4,11 +4,8 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  Switch,
   TouchableOpacity,
-  Modal,
   TextInput,
-  Alert,
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,7 +20,7 @@ import { M3Switch } from '../src/components/M3Switch';
 import { M3Toast } from '../src/components/M3Toast';
 
 export default function SettingsScreen() {
-  const { colors, typography, shapes, mode, setMode, isDark } = useTheme();
+  const { colors, typography, shapes, setMode, isDark } = useTheme();
   const { user, signOut, updateNotificationPrefs } = useAuth();
   const router = useRouter();
 
@@ -32,7 +29,7 @@ export default function SettingsScreen() {
   // Report modal
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportReason, setReportReason] = useState('');
-  const [reportTarget, setReportTarget] = useState<'song' | 'user'>('song');
+  const reportTarget: 'song' | 'user' = 'song';
 
   // Acknowledgment toast state
   const [showToast, setShowToast] = useState(false);

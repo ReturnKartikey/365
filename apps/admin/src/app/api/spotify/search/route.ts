@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { SpotifyProvider } from '@365/core';
 
-const clientId = process.env.SPOTIFY_CLIENT_ID || '7c34f8123e324539818512090ea20a8a';
-const clientSecret = process.env.SPOTIFY_CLIENT_SECRET || 'd70e72fd2189424cb102e4128787668b';
+const clientId = process.env.SPOTIFY_CLIENT_ID;
+const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
 
 const serverSpotifyProvider = new SpotifyProvider({
   clientId,
@@ -14,7 +14,7 @@ export async function OPTIONS() {
   return new NextResponse(null, {
     status: 200,
     headers: {
-      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Origin': process.env.ADMIN_ALLOWED_ORIGIN || '*',
       'Access-Control-Allow-Methods': 'GET, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     },
@@ -37,7 +37,6 @@ export async function GET(req: Request) {
         { tracks: [] },
         {
           headers: {
-            'Access-Control-Allow-Origin': '*',
             'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
           },
         }
@@ -50,7 +49,6 @@ export async function GET(req: Request) {
       { tracks: songs },
       {
         headers: {
-          'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
         },
       }
@@ -61,7 +59,6 @@ export async function GET(req: Request) {
       { error: error?.message || 'Failed to search Spotify catalog', tracks: [] },
       {
         status: 500,
-        headers: { 'Access-Control-Allow-Origin': '*' },
       }
     );
   }

@@ -3,7 +3,7 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '../../lib/supabase';
-import { Lock, Mail, AlertCircle, ArrowRight, CheckCircle2, ShieldCheck, Loader2, Sparkles, Disc } from 'lucide-react';
+import { Lock, Mail, AlertCircle, ArrowRight, CheckCircle2, Loader2, Disc } from 'lucide-react';
 
 function AdminLoginForm() {
   const router = useRouter();
@@ -73,11 +73,6 @@ function AdminLoginForm() {
     }
   };
 
-  const handleQuickSelect = (devEmail: string, devPass: string) => {
-    setEmail(devEmail);
-    setPassword(devPass);
-    setErrorMessage(null);
-  };
 
   return (
     <div className="w-full max-w-md bg-surface border border-border rounded-3xl p-8 shadow-2xl relative overflow-hidden">
@@ -172,36 +167,11 @@ function AdminLoginForm() {
         </button>
       </form>
 
-      {/* Quick-fill Dev Credentials */}
-      <div className="mt-8 pt-6 border-t border-border-subtle relative z-10">
-        <p className="text-[10px] font-mono uppercase tracking-wider text-muted mb-3 text-center">
-          Verified Staff Claims
+      {/* Studio Support Footer */}
+      <div className="mt-8 pt-6 border-t border-border-subtle relative z-10 text-center">
+        <p className="text-[11px] font-mono text-muted/60">
+          Curator session access restricted to 365 Editorial staff.
         </p>
-        <div className="flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={() => handleQuickSelect('kartikeynegi2000.work@gmail.com', '365Auth!kartikeywork')}
-            className="w-full text-left p-3 rounded-xl bg-surface-container hover:bg-surface-elevated border border-border-subtle transition text-xs text-muted flex items-center justify-between"
-          >
-            <div>
-              <span className="font-semibold text-cream block text-xs">kartikeynegi2000.work@gmail.com</span>
-              <span className="text-[11px] text-muted font-mono">Kartikey Negi (Work) • Curator</span>
-            </div>
-            <span className="text-amber text-[10px] font-mono uppercase tracking-wider font-bold">Select</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleQuickSelect('kartikeynegi2000@gmail.com', '365Auth!kartikeynegi')}
-            className="w-full text-left p-3 rounded-xl bg-surface-container hover:bg-surface-elevated border border-border-subtle transition text-xs text-muted flex items-center justify-between"
-          >
-            <div>
-              <span className="font-semibold text-cream block text-xs">kartikeynegi2000@gmail.com</span>
-              <span className="text-[11px] text-muted font-mono">Kartikey Negi (Personal) • Curator</span>
-            </div>
-            <span className="text-amber text-[10px] font-mono uppercase tracking-wider font-bold">Select</span>
-          </button>
-        </div>
       </div>
     </div>
   );

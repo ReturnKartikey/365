@@ -5,7 +5,7 @@ export async function OPTIONS() {
   return new NextResponse(null, {
     status: 200,
     headers: {
-      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Origin': process.env.ADMIN_ALLOWED_ORIGIN || 'http://localhost:3000',
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-admin-secret',
     },
@@ -13,22 +13,27 @@ export async function OPTIONS() {
 }
 
 /**
- * Secure Provisioning Endpoint (Dev & Seeding Only)
- * Protected by strict x-admin-secret header to prevent arbitrary account hijacking.
+ * Secure Provisioning Endpoint (Dev & Local Seeding Only)
+ * Strictly disabled in production. Gated by explicit ADMIN_PROVISION_SECRET.
  */
 export async function POST(req: Request) {
+  // 1. Strictly disabled in production
+  if (process.env.NODE_ENV === 'production') {
+    return NextResponse.json(
+      { error: 'Not found: Provisioning endpoint is disabled in production.' },
+      { status: 404 }
+    );
+  }
+
   try {
     const secretHeader = req.headers.get('x-admin-secret');
-    const expectedSecret = process.env.ADMIN_PROVISION_SECRET || '365_admin_internal_sec_2026';
+    const expectedSecret = process.env.ADMIN_PROVISION_SECRET;
 
-    // Gate with shared secret
-    if (!secretHeader || secretHeader !== expectedSecret) {
+    // Must be explicitly configured and match
+    if (!expectedSecret || !secretHeader || secretHeader !== expectedSecret) {
       return NextResponse.json(
         { error: 'Unauthorized: Missing or invalid x-admin-secret header.' },
-        {
-          status: 401,
-          headers: { 'Access-Control-Allow-Origin': '*' },
-        }
+        { status: 401 }
       );
     }
 
@@ -37,10 +42,7 @@ export async function POST(req: Request) {
     if (!email || typeof email !== 'string' || !email.includes('@')) {
       return NextResponse.json(
         { error: 'A valid email address is required.' },
-        {
-          status: 400,
-          headers: { 'Access-Control-Allow-Origin': '*' },
-        }
+        { status: 400 }
       );
     }
 
@@ -63,20 +65,14 @@ export async function POST(req: Request) {
 
     const devPassword = `365Auth!${cleanUsername}`;
 
-    // 1. Check if user already exists
+    // Check if user already exists
     const { data: listData } = await adminClient.auth.admin.listUsers();
     const existing = listData?.users?.find((u) => u.email?.toLowerCase() === cleanEmail);
 
     let userId: string;
     if (existing) {
       userId = existing.id;
-      // Do NOT overwrite existing user's password unless explicitly requested by authorized dev script
-      if (body?.forceResetPassword) {
-        await adminClient.auth.admin.updateUserById(userId, {
-          password: devPassword,
-          email_confirm: true,
-        });
-      }
+      // Existing passwords are never reset via this endpoint to prevent account takeover
     } else {
       // Create new user with confirmed email
       const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
@@ -92,16 +88,13 @@ export async function POST(req: Request) {
       if (createErr) {
         return NextResponse.json(
           { error: createErr.message },
-          {
-            status: 500,
-            headers: { 'Access-Control-Allow-Origin': '*' },
-          }
+          { status: 500 }
         );
       }
       userId = created.user.id;
     }
 
-    // 2. Ensure public.users table row exists
+    // Ensure public.users table row exists
     const { data: dbUser } = await adminClient
       .from('users')
       .select('*')
@@ -121,16 +114,6 @@ export async function POST(req: Request) {
         push_tokens: [],
         stats: { songs_featured: 0, listening_streak: 1, total_submissions: 0 },
       });
-    } else {
-      await adminClient
-        .from('users')
-        .update({
-          username: cleanUsername,
-          display_name: cleanDisplayName,
-          is_guest: false,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', userId);
     }
 
     return NextResponse.json(
@@ -142,20 +125,13 @@ export async function POST(req: Request) {
           username: cleanUsername,
           displayName: cleanDisplayName,
         },
-        devPassword,
       },
-      {
-        status: 200,
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      }
+      { status: 200 }
     );
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || 'Internal provisioning failure' },
-      {
-        status: 500,
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      }
+      { status: 500 }
     );
   }
 }

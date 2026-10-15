@@ -1,12 +1,13 @@
-import { NextResponse } from 'next/server';
-import { getAdminServiceClient, isSupabaseConfigured } from '../../../../lib/supabase';
+import { NextResponse, type NextRequest } from 'next/server';
+import { createServerClient } from '@supabase/ssr';
+import { getAdminServiceClient } from '../../../../lib/supabase';
 import { PushDispatcher } from '../../../../lib/pushDispatcher';
 
 export async function OPTIONS() {
   return new NextResponse(null, {
     status: 200,
     headers: {
-      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Origin': process.env.ADMIN_ALLOWED_ORIGIN || 'http://localhost:3000',
       'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     },
@@ -14,10 +15,59 @@ export async function OPTIONS() {
 }
 
 /**
- * Endpoint to trigger daily release execution and dispatch push notifications.
- * Can be called by pg_cron, admin portal, or scheduled cloud webhooks.
+ * Validates whether the incoming request is authorized:
+ * 1. Has valid Bearer token matching CRON_SECRET (for pg_cron / scheduled GitHub Action)
+ * 2. OR has verified admin session cookies (user.app_metadata.is_admin === true)
  */
-export async function POST(req: Request) {
+async function isAuthorizedCaller(req: NextRequest): Promise<boolean> {
+  // Check webhook bearer token
+  const authHeader = req.headers.get('Authorization') || req.headers.get('authorization');
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.substring(7).trim();
+    const cronSecret = process.env.CRON_SECRET;
+    if (cronSecret && token === cronSecret) {
+      return true;
+    }
+  }
+
+  // Check admin session cookies
+  try {
+    const supabase = createServerClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://yhecwvbxhrpnzxxzsgbm.supabase.co',
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
+      {
+        cookies: {
+          getAll() {
+            return req.cookies.getAll();
+          },
+          setAll() {},
+        },
+      }
+    );
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user && user.app_metadata?.is_admin) {
+      return true;
+    }
+  } catch {
+    // Session validation failed
+  }
+
+  return false;
+}
+
+/**
+ * Gated endpoint to trigger daily release execution and dispatch push notifications.
+ * Gated by CRON_SECRET or verified admin session.
+ */
+export async function POST(req: NextRequest) {
+  const isAuthorized = await isAuthorizedCaller(req);
+  if (!isAuthorized) {
+    return NextResponse.json(
+      { error: 'Unauthorized: Valid CRON_SECRET Bearer token or active Curator session required.' },
+      { status: 401 }
+    );
+  }
+
   try {
     let body: any = {};
     try {
@@ -39,7 +89,7 @@ export async function POST(req: Request) {
       console.error('[API Notification Dispatch] execute_daily_release RPC error:', releaseErr);
       return NextResponse.json(
         { error: releaseErr.message || 'Failed to execute daily release RPC' },
-        { status: 500, headers: { 'Access-Control-Allow-Origin': '*' } }
+        { status: 500 }
       );
     }
 
@@ -71,15 +121,13 @@ export async function POST(req: Request) {
           ? 'Song was already published today. Push dispatch skipped.'
           : `Release executed for Day ${releaseData?.dayNumber}. Push notifications dispatched.`,
       },
-      {
-        headers: { 'Access-Control-Allow-Origin': '*' },
-      }
+      { status: 200 }
     );
   } catch (err: any) {
     console.error('[API Notification Dispatch] Exception:', err);
     return NextResponse.json(
       { error: err?.message || 'Server error dispatching notifications' },
-      { status: 500, headers: { 'Access-Control-Allow-Origin': '*' } }
+      { status: 500 }
     );
   }
 }
@@ -89,8 +137,8 @@ export async function GET() {
     {
       status: 'active',
       ritualTime: '19:00 IST',
-      description: '365 Daily Release & Push Notification Dispatch Endpoint',
+      description: '365 Daily Release & Push Notification Dispatch Endpoint (Authenticated)',
     },
-    { headers: { 'Access-Control-Allow-Origin': '*' } }
+    { status: 200 }
   );
 }

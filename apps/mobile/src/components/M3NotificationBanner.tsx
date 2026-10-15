@@ -1,11 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   Image,
-  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
@@ -15,7 +14,7 @@ import Animated, {
   withTiming,
   runOnJS,
 } from 'react-native-reanimated';
-import { Sparkles, Play, X, Disc } from 'lucide-react-native';
+import { Play, X, Disc } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../theme/ThemeContext';
 import { NotificationService } from '../services/NotificationService';
@@ -40,8 +39,13 @@ export function M3NotificationBanner() {
   const [notification, setNotification] = useState<InAppNotificationData | null>(null);
   const translateY = useSharedValue(-160);
   const opacity = useSharedValue(0);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   const dismiss = () => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     translateY.value = withTiming(-160, { duration: 250 }, () => {
       runOnJS(setNotification)(null);
     });
@@ -56,8 +60,11 @@ export function M3NotificationBanner() {
     });
     opacity.value = withTiming(1, { duration: 250 });
 
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+    }
     // Auto-dismiss after 6.5 seconds
-    setTimeout(() => {
+    timerRef.current = setTimeout(() => {
       dismiss();
     }, 6500);
   };
@@ -70,6 +77,9 @@ export function M3NotificationBanner() {
 
     return () => {
       unsubInApp();
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
     };
   }, [insets.top]);
 

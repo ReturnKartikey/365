@@ -21,6 +21,7 @@ import {
 import { ThemeProvider, useTheme } from '../src/theme/ThemeContext';
 import { AuthProvider } from '../src/services/AuthContext';
 import { NotificationService } from '../src/services/NotificationService';
+import { M3NotificationBanner } from '../src/components/M3NotificationBanner';
 
 class RootErrorBoundary extends Component<
   { children: React.ReactNode },
@@ -89,6 +90,7 @@ function RootNav() {
   return (
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} backgroundColor={colors.background} />
+      <M3NotificationBanner />
       <Stack
         screenOptions={{
           headerShown: false,

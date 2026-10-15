@@ -13,12 +13,10 @@
     "@365/core": "*",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.45.0",
-    "clsx": "^2.1.1",
     "lucide-react": "^0.378.0",
     "next": "^14.2.5",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "tailwind-merge": "^2.3.0"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@types/node": "^20.12.7",

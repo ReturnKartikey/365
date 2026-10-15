@@ -10,6 +10,8 @@ import type {
 import {
   SpotifyProvider,
   validateSubmissionEligibility,
+  CURATED_DAILY_SONGS,
+  FEATURED_CATALOG_SONGS,
 } from '@365/core';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { AppStorage } from './storage';
@@ -19,8 +21,6 @@ const fallbackSpotifyProvider = new SpotifyProvider({
   clientId: process.env.EXPO_PUBLIC_SPOTIFY_CLIENT_ID,
   enableFallback: true,
 });
-
-import { CURATED_DAILY_SONGS, FEATURED_CATALOG_SONGS } from './curatedSongs';
 
 const CACHE_KEY_TODAY = '365_cache_today_song';
 const CACHE_KEY_HISTORY = '365_cache_history_songs';

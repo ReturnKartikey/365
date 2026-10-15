@@ -16,7 +16,6 @@
     "@expo-google-fonts/inter": "^0.2.3",
     "@expo/metro-runtime": "~4.0.0",
     "@expo/vector-icons": "^14.0.2",
-    "@ide/backoff": "^1.0.0",
     "@supabase/supabase-js": "^2.117.2",
     "expo": "~52.0.0",
     "expo-audio": "~0.3.5",

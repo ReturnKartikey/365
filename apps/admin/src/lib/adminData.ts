@@ -8,7 +8,6 @@ import {
   CURATED_DAILY_SONGS,
 } from '@365/core';
 import { supabase, isSupabaseConfigured } from './supabase';
-import { PushDispatcher } from './pushDispatcher';
 
 export interface AdminStats {
   totalUsers: number;
@@ -286,24 +285,16 @@ export const AdminDataService = {
 
     if (isSupabaseConfigured) {
       try {
-        await supabase.from('daily_songs').upsert({
-          id: date,
-          date,
-          day_number: dayNumber,
-          song_id: song.id,
-          song,
-          submitter_id: submitter.id.startsWith('usr_') || submitter.id.includes('-') ? submitter.id : null,
-          submitter_username: submitter.username,
-          submitter_display_name: submitter.displayName || submitter.username,
-          status: 'scheduled',
+        await fetch('/api/admin/mutate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'schedule_song',
+            date,
+            dayNumber,
+            song,
+          }),
         });
-
-        // If this song was in community queue, update submission status
-        await supabase
-          .from('submissions')
-          .update({ status: 'selected', selected_date: date })
-          .eq('song_id', song.id)
-          .eq('status', 'queued');
       } catch (e) {
         console.warn('[AdminDataService] scheduleSongForDate error:', e);
       }
@@ -397,30 +388,24 @@ export const AdminDataService = {
   }> {
     if (isSupabaseConfigured) {
       try {
-        const { data, error } = await supabase.rpc('execute_daily_release', {
-          p_target_date: targetDate || null,
+        const res = await fetch('/api/notifications/dispatch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ targetDate: targetDate || null }),
         });
 
-        if (error) {
-          throw error;
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || `Server error (HTTP ${res.status})`);
         }
 
         // Refresh cached data
         await Promise.all([this.fetchStats(), this.fetchDailySongs()]);
 
-        // Dispatch push notifications to community listeners and submitter
-        if (data?.success && !data?.alreadyPublished && data?.song) {
-          PushDispatcher.dispatchDailyRelease({
-            dayNumber: data.dayNumber,
-            song: data.song,
-            submitterUsername: data.submitterUsername,
-          }).catch((err) => console.warn('[AdminDataService] Push dispatch error:', err));
-        }
-
         return {
           success: data?.success ?? true,
-          alreadyPublished: data?.alreadyPublished ?? false,
-          song: data?.song,
+          alreadyPublished: data?.release?.alreadyPublished ?? false,
+          song: data?.release?.song,
           message: data?.message || 'Daily release executed successfully with push notifications.',
         };
       } catch (e: any) {

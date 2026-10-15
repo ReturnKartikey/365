@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { supabase } from '../lib/supabase';
-import { LogOut, Disc, Sparkles, Clock, Music2, Calendar, ShieldCheck, Flag, Sliders } from 'lucide-react';
+import { LogOut, Disc, Music2, Calendar, ShieldCheck, Flag, Sliders } from 'lucide-react';
 
 export function AdminHeader() {
   const pathname = usePathname();

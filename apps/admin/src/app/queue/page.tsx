@@ -15,17 +15,15 @@ import {
   Music2,
   CheckCircle2,
   MessageSquare,
-  Clock,
-  Sparkles,
 } from 'lucide-react';
 
 export default function QueuePage() {
   const [submissions, setSubmissions] = useState<Submission[]>(AdminDataService.getSubmissions());
   const [searchFilter, setSearchFilter] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
   const [currentPlayingUri, setCurrentPlayingUri] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const noticeTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const loadSubmissions = async () => {
     try {
@@ -33,8 +31,6 @@ export default function QueuePage() {
       setSubmissions(data);
     } catch (e) {
       console.warn('Error fetching submissions:', e);
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -45,6 +41,9 @@ export default function QueuePage() {
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current = null;
+      }
+      if (noticeTimerRef.current) {
+        clearTimeout(noticeTimerRef.current);
       }
     };
   }, []);
@@ -81,7 +80,8 @@ export default function QueuePage() {
     if (confirm(`Remove "${title}" from the community queue?`)) {
       await AdminDataService.removeSubmission(id, 'Declined by curator');
       setActionNotice(`Removed "${title}" from queue.`);
-      setTimeout(() => setActionNotice(null), 3500);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = setTimeout(() => setActionNotice(null), 3500);
       await loadSubmissions();
     }
   };
@@ -90,7 +90,8 @@ export default function QueuePage() {
     if (confirm(`Suspend user @${username} and remove all their submissions?`)) {
       await AdminDataService.banUser(userId);
       setActionNotice(`User @${username} suspended.`);
-      setTimeout(() => setActionNotice(null), 3500);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = setTimeout(() => setActionNotice(null), 3500);
       await loadSubmissions();
     }
   };

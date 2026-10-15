@@ -7,11 +7,8 @@ import { DailySong } from '@365/core';
 import {
   ExternalLink,
   Calendar,
-  Disc,
   Users,
   Music2,
-  Flag,
-  ArrowRight,
   CheckCircle2,
   Loader2,
   AlertCircle,

@@ -1,15 +1,16 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AdminDataService } from '../../lib/adminData';
 import { AppConfig } from '@365/core';
-import { Clock, Globe, Save, Check, BellRing, Sliders, Shield } from 'lucide-react';
+import { Clock, Globe, Save, Check, BellRing, Sliders } from 'lucide-react';
 
 export default function ConfigPage() {
   const [config, setConfig] = useState<AppConfig>(AdminDataService.getConfig());
   const [releaseTime, setReleaseTime] = useState(config.releaseTime || '19:00');
   const [timezone, setTimezone] = useState(config.timezone || 'Asia/Kolkata');
   const [savedNotice, setSavedNotice] = useState(false);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     AdminDataService.fetchConfig().then((c) => {
@@ -17,6 +18,10 @@ export default function ConfigPage() {
       if (c.releaseTime) setReleaseTime(c.releaseTime);
       if (c.timezone) setTimezone(c.timezone);
     });
+
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
   }, []);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -26,7 +31,8 @@ export default function ConfigPage() {
       timezone,
     });
     setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 3500);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setSavedNotice(false), 3500);
   };
 
   return (

@@ -11,10 +11,7 @@ import {
   PlusCircle,
   Play,
   Pause,
-  ExternalLink,
-  Sparkles,
   Loader2,
-  Music2,
   Clock,
 } from 'lucide-react';
 
@@ -36,6 +33,7 @@ function ScheduleContent() {
   // Audition audio player
   const [currentPlayingUri, setCurrentPlayingUri] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const notifTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const loadData = async () => {
     try {
@@ -57,6 +55,9 @@ function ScheduleContent() {
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current = null;
+      }
+      if (notifTimerRef.current) {
+        clearTimeout(notifTimerRef.current);
       }
     };
   }, []);
@@ -110,7 +111,8 @@ function ScheduleContent() {
     });
     await loadData();
     setNotification(`Scheduled "${sub.song.title}" for ${selectedDate}`);
-    setTimeout(() => setNotification(null), 4000);
+    if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
+    notifTimerRef.current = setTimeout(() => setNotification(null), 4000);
   };
 
   const handleScheduleFromCatalog = async (song: Song) => {
@@ -121,7 +123,8 @@ function ScheduleContent() {
     });
     await loadData();
     setNotification(`Scheduled editorial release "${song.title}" for ${selectedDate}`);
-    setTimeout(() => setNotification(null), 4000);
+    if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
+    notifTimerRef.current = setTimeout(() => setNotification(null), 4000);
   };
 
   const existingForDate = dailySongs.find((d) => d.date === selectedDate);
@@ -208,10 +211,15 @@ function ScheduleContent() {
               .filter((s) => s.status === 'queued')
               .map((sub) => {
                 const isPlayingThis = currentPlayingUri === sub.song.metadata?.previewUrl;
+                const isPreselected = preselectId === sub.id;
                 return (
                   <div
                     key={sub.id}
-                    className="bg-surface-container border border-border hover:border-border-hover p-4 rounded-2xl flex items-center justify-between gap-4 transition group"
+                    className={`bg-surface-container border ${
+                      isPreselected
+                        ? 'border-primary ring-1 ring-primary/40 shadow-[0_0_15px_rgba(224,159,62,0.15)]'
+                        : 'border-border hover:border-border-hover'
+                    } p-4 rounded-2xl flex items-center justify-between gap-4 transition group`}
                   >
                     <div className="flex items-center space-x-3.5 min-w-0">
                       <div className="relative shrink-0">
@@ -233,7 +241,14 @@ function ScheduleContent() {
                       </div>
 
                       <div className="min-w-0">
-                        <h4 className="text-xs font-semibold text-cream truncate">{sub.song.title}</h4>
+                        <div className="flex items-center space-x-1.5">
+                          <h4 className="text-xs font-semibold text-cream truncate">{sub.song.title}</h4>
+                          {isPreselected && (
+                            <span className="text-[9px] font-mono uppercase tracking-wider text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.2 rounded shrink-0">
+                              Selected
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-muted truncate">{sub.song.artist}</p>
                         <p className="text-[10px] font-mono text-primary mt-0.5">@{sub.submitterUsername}</p>
                       </div>

@@ -1,11 +1,9 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { UserProfile } from '@365/core';
 import { supabase, isSupabaseConfigured } from './supabase';
-import { createClient } from '@supabase/supabase-js';
 import { AppStorage } from './storage';
 import { Platform } from 'react-native';
 import * as Linking from 'expo-linking';
-import Constants from 'expo-constants';
 import queryString from 'query-string';
 import { NotificationService } from './NotificationService';
 
@@ -85,7 +83,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   // Sync Supabase user profile to UserProfile
-  const fetchSupabaseProfile = async (authUserId: string, email?: string): Promise<UserProfile | null> => {
+  const fetchSupabaseProfile = async (authUserId: string): Promise<UserProfile | null> => {
     try {
       const { data, error } = await supabase
         .from('users')
@@ -131,7 +129,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (isSupabaseConfigured) {
           const { data: { session } } = await supabase.auth.getSession();
           if (session?.user) {
-            const profile = await fetchSupabaseProfile(session.user.id, session.user.email);
+            const profile = await fetchSupabaseProfile(session.user.id);
             if (profile) {
               saveUser(profile);
             }
@@ -163,13 +161,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             refresh_token: hashParams.refresh_token as string,
           });
           if (sessionData?.user) {
-            const profile = await fetchSupabaseProfile(sessionData.user.id, sessionData.user.email);
+            const profile = await fetchSupabaseProfile(sessionData.user.id);
             if (profile) saveUser(profile);
           }
         } else if (code) {
           const { data: sessionData } = await supabase.auth.exchangeCodeForSession(code);
           if (sessionData?.user) {
-            const profile = await fetchSupabaseProfile(sessionData.user.id, sessionData.user.email);
+            const profile = await fetchSupabaseProfile(sessionData.user.id);
             if (profile) saveUser(profile);
           }
         }
@@ -187,7 +185,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isSupabaseConfigured) {
       const { data: authListener } = supabase.auth.onAuthStateChange(async (event: any, session: any) => {
         if (session?.user) {
-          const profile = await fetchSupabaseProfile(session.user.id, session.user.email);
+          const profile = await fetchSupabaseProfile(session.user.id);
           if (profile) {
             saveUser(profile);
           }
@@ -292,61 +290,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const devPassword = `365Auth!${cleanUsername}`;
 
-    // 1. Standard client login using anon public key - zero browser security restrictions
+    // 1. Standard client login using anon public key
+    let authUser: any = null;
     let { data: sessionData, error: sessionErr } = await supabase.auth.signInWithPassword({
       email: cleanEmail,
       password: devPassword,
     });
+    if (sessionData?.user) {
+      authUser = sessionData.user;
+    }
 
-    // 2. If user doesn't exist or password needs initial sync, invoke local provision API
+    // 2. If user doesn't exist yet, sign them up via standard client signUp
     if (sessionErr) {
       try {
-        const hostUri = Constants.expoConfig?.hostUri;
-        const hostIp = hostUri ? hostUri.split(':')[0] : null;
-        const provisionHost =
-          hostIp && hostIp !== 'localhost' && hostIp !== '127.0.0.1'
-            ? hostIp
-            : Platform.OS === 'android'
-            ? '10.0.2.2'
-            : 'localhost';
-        const provisionUrl = `http://${provisionHost}:3001/api/auth/provision`;
-
-        const res = await fetch(provisionUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-admin-secret': '365_admin_internal_sec_2026',
+        const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password: devPassword,
+          options: {
+            data: {
+              display_name: cleanDisplayName,
+              username: cleanUsername,
+            },
           },
-          body: JSON.stringify({ email: cleanEmail }),
         });
-        if (res.ok) {
-          const retryRes = await supabase.auth.signInWithPassword({
-            email: cleanEmail,
-            password: devPassword,
-          });
-          if (retryRes.data?.session) {
-            sessionData = retryRes.data;
-            sessionErr = null;
-          }
+        if (!signUpErr && signUpData?.user) {
+          authUser = signUpData.user;
+          sessionErr = null;
         }
-      } catch (provisionErr) {
-        console.warn('[AuthContext] Auto-provision attempt:', provisionErr);
+      } catch (e) {
+        console.warn('[AuthContext] Client signUp attempt warning:', e);
       }
     }
 
-    if (sessionErr) {
+    if (sessionErr || !authUser) {
       console.error('[AuthContext] signInWithPassword error:', sessionErr);
-      throw new Error(`Sign in failed: ${sessionErr.message}`);
-    }
-
-    const authUser = sessionData?.user;
-    if (!authUser) {
-      throw new Error('Could not establish user session with Supabase.');
+      throw new Error(`Sign in failed: ${sessionErr?.message || 'Could not establish user session with Supabase.'}`);
     }
 
     const userId = authUser.id;
 
-    let profile = await fetchSupabaseProfile(userId, cleanEmail);
+    let profile = await fetchSupabaseProfile(userId);
     if (!profile) {
       profile = {
         id: userId,
@@ -356,11 +339,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         avatar:
           authUser.user_metadata?.avatar_url ||
           authUser.user_metadata?.picture ||
-          (cleanEmail.includes('kartikey')
-            ? 'https://lh3.googleusercontent.com/a/ACg8ocJStECLLVvUkPElTtjP_PWjg4YDxhHXtC1S1ccpUBcPp2gfkP1E=s96-c'
-            : cleanEmail.includes('yss')
-            ? 'https://lh3.googleusercontent.com/a/ACg8ocIYwGGTBhG4HP6lo6YLKgFNC-r7D6YuvyWa27tWHu0qeeVtzjE9=s96-c'
-            : null),
+          null,
         isGuest: false,
         isBanned: false,
         notificationPrefs: { dailyRelease: true, songSelected: true },

@@ -31,27 +31,27 @@ interface SavedAccount {
 
 const SAVED_ACCOUNTS: SavedAccount[] = [
   {
-    name: 'Kartikey Negi',
-    username: '@kartikeynegi',
-    email: 'kartikeynegi2000@gmail.com',
-    avatar: 'https://lh3.googleusercontent.com/a/ACg8ocJStECLLVvUkPElTtjP_PWjg4YDxhHXtC1S1ccpUBcPp2gfkP1E=s96-c',
+    name: 'Aria Chen',
+    username: '@ariachen',
+    email: 'aria.chen@example.com',
+    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
   },
   {
-    name: 'Yss',
-    username: '@yss',
-    email: 'yss27008@gmail.com',
-    avatar: 'https://lh3.googleusercontent.com/a/ACg8ocIYwGGTBhG4HP6lo6YLKgFNC-r7D6YuvyWa27tWHu0qeeVtzjE9=s96-c',
+    name: 'Devon Vance',
+    username: '@devonvance',
+    email: 'devon.vance@example.com',
+    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80',
   },
   {
-    name: 'Kartikey Negi (Work)',
-    username: '@kartikeywork',
-    email: 'kartikeynegi2000.work@gmail.com',
-    avatar: 'https://lh3.googleusercontent.com/a/ACg8ocJStECLLVvUkPElTtjP_PWjg4YDxhHXtC1S1ccpUBcPp2gfkP1E=s96-c',
+    name: 'Mira Kapoor',
+    username: '@mirakapoor',
+    email: 'mira.kapoor@example.com',
+    avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=200&q=80',
   },
   {
-    name: 'Kannu Bhati',
-    username: '@kannubhati',
-    email: 'kannubhati03@gmail.com',
+    name: 'Kiran Patel',
+    username: '@kiranpatel',
+    email: 'kiran.patel@example.com',
   },
 ];
 

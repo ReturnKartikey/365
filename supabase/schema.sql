@@ -134,6 +134,29 @@ CREATE POLICY "Users can update their own profile"
   ON public.users FOR UPDATE
   USING (auth.uid() = id);
 
+-- 3.3c Privilege Escalation Protection: Block non-service-role clients from modifying roles
+CREATE OR REPLACE FUNCTION public.protect_user_roles()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF (
+    NEW.is_admin IS DISTINCT FROM OLD.is_admin OR
+    NEW.is_banned IS DISTINCT FROM OLD.is_banned OR
+    NEW.is_guest IS DISTINCT FROM OLD.is_guest
+  ) THEN
+    IF (auth.role() IS NULL OR auth.role() != 'service_role') THEN
+      RAISE EXCEPTION 'Access Denied: Modifying role, ban status, or guest state is restricted to service administrators.';
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+
+DROP TRIGGER IF EXISTS trg_protect_user_roles ON public.users;
+CREATE TRIGGER trg_protect_user_roles
+  BEFORE UPDATE ON public.users
+  FOR EACH ROW EXECUTE FUNCTION public.protect_user_roles();
+
 -- 3.3b Public Profiles View: Sanitized public view excluding emails, push tokens, and banned status
 CREATE OR REPLACE VIEW public.profiles WITH (security_invoker = false) AS
   SELECT
@@ -227,7 +250,7 @@ BEGIN
 
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
 -- Trigger to execute on auth.users creation
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
@@ -333,7 +356,7 @@ BEGIN
   UPDATE public.users 
   SET 
     stats = jsonb_set(
-      stats, 
+      COALESCE(stats, '{}'::jsonb), 
       '{total_submissions}', 
       to_jsonb(COALESCE((stats->>'total_submissions')::int, 0) + 1)
     ),
@@ -346,7 +369,7 @@ BEGIN
     'message', 'Song successfully added to the 365 community queue!'
   );
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
 -- 4.3 Daily Release Engine (Runs daily at 7:00 PM IST via cron or admin trigger)
 CREATE OR REPLACE FUNCTION public.execute_daily_release(
@@ -417,7 +440,7 @@ BEGIN
       -- Update submitter featured count
       UPDATE public.users 
       SET stats = jsonb_set(
-        stats, 
+        COALESCE(stats, '{}'::jsonb), 
         '{songs_featured}', 
         to_jsonb(COALESCE((stats->>'songs_featured')::int, 0) + 1)
       ) 
@@ -502,7 +525,11 @@ BEGIN
     'submitterUsername', v_submitter_username
   );
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+
+-- Restrict direct execution on execute_daily_release to service_role only
+REVOKE EXECUTE ON FUNCTION public.execute_daily_release(DATE) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.execute_daily_release(DATE) TO service_role;
 
 -- 4.4 Report Song or User RPC
 CREATE OR REPLACE FUNCTION public.report_item(
@@ -534,7 +561,7 @@ BEGIN
 
   RETURN jsonb_build_object('success', true, 'reportId', v_report_id);
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
 -- ==============================================================================
 -- 5. Seed Data (App Config, Initial Archive, Editorial Pool)

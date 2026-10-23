@@ -4,6 +4,26 @@
 
 ---
 
+## App Screenshots
+
+<div align="center">
+
+| **Today's Shared Drop** | **Submit to Community** | **365 History Archive** |
+|:---:|:---:|:---:|
+| <img src="assets/screenshots/today.png" width="240" alt="Today Screen - Daily Drop" /> | <img src="assets/screenshots/submit.png" width="240" alt="Submit Screen - Spotify Catalog" /> | <img src="assets/screenshots/history.png" width="240" alt="History Archive" /> |
+| *Synchronized daily drop with dynamic M3 palette, 30s hook player & Spotify link* | *Spotify catalog search with inline previews & duplicate prevention* | *Chronological archive of every daily release with inline playback* |
+
+<br />
+
+| **Vinyl Sleeve Onboarding** | **Settings & Dynamic Theming** |
+|:---:|:---:|
+| <img src="assets/screenshots/welcome.png" width="240" alt="Welcome & Onboarding" /> | <img src="assets/screenshots/settings.png" width="240" alt="Settings & Theming" /> |
+| *Tactile vinyl record aesthetic with Google & Guest authentication* | *Material Design 3 dark theme, 7:00 PM IST push alerts & policies* |
+
+</div>
+
+---
+
 ## Architecture
 
 ```mermaid
@@ -55,16 +75,19 @@ flowchart LR
 
 ```
 365/
+├── assets/
+│   └── screenshots/           # Application screenshots (Today, Submit, History, etc.)
 ├── packages/
 │   └── core/                  # Shared domain types, MusicProvider, dedup rules
 ├── apps/
-│   ├── mobile/                # Expo React Native app (Expo Router + Reanimated)
+│   ├── mobile/                # Expo React Native app (Expo Router + Reanimated + M3)
 │   │   └── android/           # Native Android build (Gradle, signing)
-│   ├── admin/                 # Next.js web dashboard for curation & moderation
-│   └── backend/               # Release trigger script & package scripts
-│       └── supabase/          # Schema SQL (mirror)
+│   └── admin/                 # Next.js web dashboard for curation, schedule & moderation
+├── scripts/
+│   └── triggerRelease.js      # Automated & manual daily release dispatcher
 ├── supabase/
-│   └── schema.sql             # Full Supabase schema — tables, RLS, RPC, seed data, pg_cron
+│   ├── schema.sql             # Full Supabase schema — tables, RLS, RPC, seed data, pg_cron
+│   └── migrations/            # Versioned SQL migrations & security hardening
 ├── .github/
 │   └── workflows/
 │       └── daily-release.yml  # GitHub Actions daily cron failsafe
@@ -234,7 +257,8 @@ Three RPC functions:
 ```bash
 npm run build          # Build all workspaces
 npm run typecheck      # TypeScript checks across all workspaces
-npm run release --workspace=@365/backend   # Trigger daily release manually
+npm run test           # Run unit test suite
+npm run release        # Trigger daily release manually
 npm run start --workspace=@365/mobile      # Start Expo dev server
 npm run dev --workspace=@365/admin         # Start admin dashboard
 ```

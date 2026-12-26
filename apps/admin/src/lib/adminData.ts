@@ -19,24 +19,17 @@ export interface AdminStats {
 const spotifyProvider = new SpotifyProvider({ enableFallback: true });
 
 // In-memory cache for fast initial renders
-let cachedDailySongs: DailySong[] = [
-  {
-    ...CURATED_DAILY_SONGS[0],
-    id: '2026-10-07',
-    date: '2026-10-07',
-    dayNumber: 54,
-  },
-  ...CURATED_DAILY_SONGS.slice(1),
-];
+let cachedDailySongs: DailySong[] = [...CURATED_DAILY_SONGS];
 let cachedSubmissions: Submission[] = [];
 let cachedReports: Report[] = [];
 let cachedConfig: AppConfig = {
   releaseTime: '19:00',
   timezone: 'Asia/Kolkata',
-  lastDayNumber: 54,
+  lastDayNumber: CURATED_DAILY_SONGS[0]?.dayNumber ?? 47,
+  allowExplicit: false,
 };
 let cachedStats: AdminStats = {
-  totalUsers: 10,
+  totalUsers: 0,
   queueSize: 0,
   totalDailySongs: CURATED_DAILY_SONGS.length,
   pendingReports: 0,
@@ -50,7 +43,7 @@ function mapDailySong(row: any): DailySong {
     songId: row.song_id,
     song: row.song,
     submitterId: row.submitter_id || 'usr_editorial',
-    submitterUsername: row.submitter_username || 'editorial',
+    submitterUsername: row.submitter_username || '365editorial',
     submitterDisplayName: row.submitter_display_name || '365 Editorial',
     publishedAt: row.published_at,
     status: row.status,
@@ -84,6 +77,26 @@ function mapReport(row: any): Report {
     notes: row.notes || undefined,
     createdAt: row.created_at,
   };
+}
+
+async function postAdminMutation(payload: Record<string, any>): Promise<any> {
+  const res = await fetch('/api/admin/mutate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  let data: any = null;
+  try {
+    data = await res.json();
+  } catch {
+    // non-JSON response
+  }
+
+  if (!res.ok) {
+    throw new Error(data?.error || `Admin API error (HTTP ${res.status})`);
+  }
+  return data;
 }
 
 export const AdminDataService = {
@@ -125,7 +138,7 @@ export const AdminDataService = {
       ]);
 
       cachedStats = {
-        totalUsers: usersRes.count ?? 10,
+        totalUsers: usersRes.count ?? 0,
         queueSize: queueRes.count ?? 0,
         totalDailySongs: songsRes.count ?? cachedDailySongs.length,
         pendingReports: reportsRes.count ?? 0,
@@ -229,7 +242,8 @@ export const AdminDataService = {
         cachedConfig = {
           releaseTime: data.release_time || '19:00',
           timezone: data.timezone || 'Asia/Kolkata',
-          lastDayNumber: data.last_day_number || 54,
+          lastDayNumber: data.last_day_number ?? cachedConfig.lastDayNumber,
+          allowExplicit: Boolean(data.allow_explicit),
         };
       }
       return cachedConfig;
@@ -240,35 +254,59 @@ export const AdminDataService = {
   },
 
   async updateConfig(config: Partial<AppConfig>): Promise<AppConfig> {
-    cachedConfig = { ...cachedConfig, ...config };
-
     if (isSupabaseConfigured) {
-      try {
-        await supabase
-          .from('config')
-          .update({
-            release_time: cachedConfig.releaseTime,
-            timezone: cachedConfig.timezone,
-            last_day_number: cachedConfig.lastDayNumber,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', 'app');
-      } catch (e) {
-        console.warn('[AdminDataService] updateConfig error:', e);
+      const data = await postAdminMutation({
+        action: 'update_config',
+        releaseTime: config.releaseTime,
+        timezone: config.timezone,
+        allowExplicit: config.allowExplicit,
+      });
+
+      if (data?.config) {
+        cachedConfig = {
+          releaseTime: data.config.release_time || cachedConfig.releaseTime,
+          timezone: data.config.timezone || cachedConfig.timezone,
+          lastDayNumber: data.config.last_day_number ?? cachedConfig.lastDayNumber,
+          allowExplicit: Boolean(data.config.allow_explicit),
+        };
+        return { ...cachedConfig };
       }
     }
+
+    cachedConfig = { ...cachedConfig, ...config };
     return { ...cachedConfig };
   },
 
   async scheduleSongForDate(
     date: string,
     song: Song,
-    submitter: { id: string; username: string; displayName?: string }
+    submitter: { id: string; username: string; displayName?: string },
+    submissionId?: string
   ): Promise<DailySong> {
+    if (isSupabaseConfigured) {
+      const data = await postAdminMutation({
+        action: 'schedule_song',
+        date,
+        song,
+        submitter,
+        submissionId,
+      });
+
+      if (data?.dailySong) {
+        const mapped = mapDailySong(data.dailySong);
+        const existingIndex = cachedDailySongs.findIndex((d) => d.date === date);
+        if (existingIndex >= 0) {
+          cachedDailySongs[existingIndex] = mapped;
+        } else {
+          cachedDailySongs.unshift(mapped);
+        }
+        return mapped;
+      }
+    }
+
     const existingIndex = cachedDailySongs.findIndex((d) => d.date === date);
-    const dayNumber = existingIndex >= 0
-      ? cachedDailySongs[existingIndex].dayNumber
-      : cachedConfig.lastDayNumber + 1;
+    const maxDay = cachedDailySongs.reduce((m, d) => Math.max(m, d.dayNumber), cachedConfig.lastDayNumber);
+    const dayNumber = existingIndex >= 0 ? cachedDailySongs[existingIndex].dayNumber : maxDay + 1;
 
     const newDaily: DailySong = {
       id: date,
@@ -283,23 +321,6 @@ export const AdminDataService = {
       status: 'scheduled',
     };
 
-    if (isSupabaseConfigured) {
-      try {
-        await fetch('/api/admin/mutate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'schedule_song',
-            date,
-            dayNumber,
-            song,
-          }),
-        });
-      } catch (e) {
-        console.warn('[AdminDataService] scheduleSongForDate error:', e);
-      }
-    }
-
     if (existingIndex >= 0) {
       cachedDailySongs[existingIndex] = newDaily;
     } else {
@@ -310,62 +331,44 @@ export const AdminDataService = {
   },
 
   async removeSubmission(submissionId: string, reason?: string): Promise<void> {
+    if (isSupabaseConfigured) {
+      await postAdminMutation({
+        action: 'remove_submission',
+        submissionId,
+        reason,
+      });
+    }
+
     const sub = cachedSubmissions.find((s) => s.id === submissionId);
     if (sub) {
       sub.status = 'removed';
       sub.rejectionReason = reason || 'Removed by moderator';
     }
-
-    try {
-      await fetch('/api/admin/mutate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'remove_submission',
-          submissionId,
-          reason,
-        }),
-      });
-    } catch (e) {
-      console.warn('[AdminDataService] removeSubmission error:', e);
-    }
   },
 
   async resolveReport(reportId: string, action: 'dismissed' | 'resolved', notes?: string): Promise<void> {
+    if (isSupabaseConfigured) {
+      await postAdminMutation({
+        action: 'resolve_report',
+        reportId,
+        status: action,
+        notes,
+      });
+    }
+
     const rep = cachedReports.find((r) => r.id === reportId);
     if (rep) {
       rep.status = action;
       rep.notes = notes;
     }
-
-    try {
-      await fetch('/api/admin/mutate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'resolve_report',
-          reportId,
-          status: action,
-          notes,
-        }),
-      });
-    } catch (e) {
-      console.warn('[AdminDataService] resolveReport error:', e);
-    }
   },
 
   async banUser(userId: string): Promise<void> {
-    try {
-      await fetch('/api/admin/mutate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'ban_user',
-          userId,
-        }),
+    if (isSupabaseConfigured) {
+      await postAdminMutation({
+        action: 'ban_user',
+        userId,
       });
-    } catch (e) {
-      console.warn('[AdminDataService] banUser error:', e);
     }
 
     cachedSubmissions.forEach((sub) => {
@@ -399,7 +402,6 @@ export const AdminDataService = {
           throw new Error(data?.error || `Server error (HTTP ${res.status})`);
         }
 
-        // Refresh cached data
         await Promise.all([this.fetchStats(), this.fetchDailySongs()]);
 
         return {
@@ -424,6 +426,21 @@ export const AdminDataService = {
   },
 
   async searchCatalog(query: string): Promise<Song[]> {
-    return spotifyProvider.searchTracks(query);
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+
+    try {
+      const res = await fetch(`/api/spotify/search?q=${encodeURIComponent(trimmed)}&limit=20`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.tracks) && data.tracks.length > 0) {
+          return data.tracks;
+        }
+      }
+    } catch (e) {
+      console.warn('[AdminDataService] Server search proxy unavailable, falling back:', e);
+    }
+
+    return spotifyProvider.searchTracks(trimmed);
   },
 };

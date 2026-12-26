@@ -16,7 +16,6 @@ import {
 import { supabase, isSupabaseConfigured } from './supabase';
 import { AppStorage } from './storage';
 
-// Offline/Fallback provider without client secret
 const fallbackSpotifyProvider = new SpotifyProvider({
   clientId: process.env.EXPO_PUBLIC_SPOTIFY_CLIENT_ID,
   enableFallback: true,
@@ -30,21 +29,98 @@ const INITIAL_DAILY_SONGS: DailySong[] = CURATED_DAILY_SONGS;
 let inMemoryDailySongs = [...INITIAL_DAILY_SONGS];
 let inMemorySubmissions: Submission[] = [];
 let inMemoryReports: Report[] = [];
+let cacheHydrated = false;
+let proxyUnreachableUntil = 0;
 
-// Helper to save to local cache
 async function saveLocalCache(key: string, data: any) {
   try {
-    const serialized = JSON.stringify(data);
-    await AppStorage.setItem(key, serialized);
+    await AppStorage.setItem(key, JSON.stringify(data));
   } catch {
-    // Ignore cache error
+    // Ignore cache write errors
   }
+}
+
+function mapDailySongRow(data: any): DailySong {
+  return {
+    id: data.id,
+    date: data.date,
+    dayNumber: data.day_number,
+    songId: data.song_id,
+    song: data.song,
+    submitterId: data.submitter_id || 'usr_community',
+    submitterUsername: data.submitter_username || '365editorial',
+    submitterDisplayName: data.submitter_display_name,
+    publishedAt: data.published_at,
+    status: data.status,
+  };
+}
+
+function resolveSearchProxyBaseUrl(): string | null {
+  const configured = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, '');
+  }
+
+  // Only attempt localhost dev proxy in dev mode (release APKs block cleartext HTTP)
+  if (typeof __DEV__ !== 'undefined' && !__DEV__) {
+    return null;
+  }
+
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    const hostname = window.location.hostname || 'localhost';
+    return `http://${hostname}:3001`;
+  }
+
+  const hostUri = Constants.expoConfig?.hostUri;
+  const hostIp = hostUri ? hostUri.split(':')[0] : null;
+  const apiHost =
+    hostIp && hostIp !== 'localhost' && hostIp !== '127.0.0.1'
+      ? hostIp
+      : Platform.OS === 'android'
+      ? '10.0.2.2'
+      : 'localhost';
+  return `http://${apiHost}:3001`;
 }
 
 export const SongDataService = {
   /**
-   * Synchronously returns today's song for instant UI render,
-   * with automatic background remote fetch from Supabase.
+   * Hydrates in-memory daily songs and history from local persistent cache.
+   */
+  async hydrateFromCache(): Promise<{ today: DailySong; history: DailySong[] }> {
+    if (!cacheHydrated) {
+      cacheHydrated = true;
+      try {
+        const [cachedHistoryStr, cachedTodayStr] = await Promise.all([
+          AppStorage.getItem(CACHE_KEY_HISTORY),
+          AppStorage.getItem(CACHE_KEY_TODAY),
+        ]);
+
+        if (cachedHistoryStr) {
+          const parsedHistory = JSON.parse(cachedHistoryStr);
+          if (Array.isArray(parsedHistory) && parsedHistory.length > 0) {
+            inMemoryDailySongs = parsedHistory;
+          }
+        }
+
+        if (cachedTodayStr) {
+          const parsedToday = JSON.parse(cachedTodayStr);
+          if (parsedToday?.id) {
+            const idx = inMemoryDailySongs.findIndex((s) => s.id === parsedToday.id);
+            if (idx > 0) inMemoryDailySongs.splice(idx, 1);
+            if (idx !== 0) inMemoryDailySongs.unshift(parsedToday);
+            else inMemoryDailySongs[0] = parsedToday;
+          }
+        }
+      } catch (e) {
+        console.warn('[SongDataService] Cache hydrate warning:', e);
+      }
+    }
+
+    return { today: inMemoryDailySongs[0], history: inMemoryDailySongs };
+  },
+
+  /**
+   * Synchronously returns today's song for instant UI render.
    */
   getTodaySong(): DailySong {
     return inMemoryDailySongs[0];
@@ -52,7 +128,6 @@ export const SongDataService = {
 
   /**
    * Fetches the latest live Today's Song from Supabase daily_songs table.
-   * Updates in-memory and local cache.
    */
   async fetchLiveTodaySong(): Promise<DailySong> {
     if (isSupabaseConfigured) {
@@ -66,22 +141,12 @@ export const SongDataService = {
           .maybeSingle();
 
         if (data && !error) {
-          const liveSong: DailySong = {
-            id: data.id,
-            date: data.date,
-            dayNumber: data.day_number,
-            songId: data.song_id,
-            song: data.song,
-            submitterId: data.submitter_id || 'usr_community',
-            submitterUsername: data.submitter_username || 'listener',
-            submitterDisplayName: data.submitter_display_name,
-            publishedAt: data.published_at,
-            status: data.status,
-          };
-
-          if (inMemoryDailySongs.length > 0 && inMemoryDailySongs[0].id !== liveSong.id) {
-            const existingIdx = inMemoryDailySongs.findIndex((s) => s.id === liveSong.id);
-            if (existingIdx > 0) inMemoryDailySongs.splice(existingIdx, 1);
+          const liveSong = mapDailySongRow(data);
+          const existingIdx = inMemoryDailySongs.findIndex((s) => s.id === liveSong.id);
+          if (existingIdx > 0) {
+            inMemoryDailySongs.splice(existingIdx, 1);
+          }
+          if (inMemoryDailySongs.length === 0 || inMemoryDailySongs[0].id !== liveSong.id) {
             inMemoryDailySongs.unshift(liveSong);
           } else {
             inMemoryDailySongs[0] = liveSong;
@@ -96,16 +161,10 @@ export const SongDataService = {
     return inMemoryDailySongs[0];
   },
 
-  /**
-   * Returns list of released songs in descending chronological order.
-   */
   getHistory(): DailySong[] {
     return inMemoryDailySongs;
   },
 
-  /**
-   * Fetches full history archive from Supabase daily_songs table.
-   */
   async fetchLiveHistory(): Promise<DailySong[]> {
     if (isSupabaseConfigured) {
       try {
@@ -117,31 +176,22 @@ export const SongDataService = {
           .limit(100);
 
         if (data && !error && data.length > 0) {
-          const liveHistory: DailySong[] = data.map((d: any) => ({
-            id: d.id,
-            date: d.date,
-            dayNumber: d.day_number,
-            songId: d.song_id,
-            song: d.song,
-            submitterId: d.submitter_id || 'usr_community',
-            submitterUsername: d.submitter_username || 'listener',
-            submitterDisplayName: d.submitter_display_name,
-            publishedAt: d.published_at,
-            status: d.status,
-          }));
+          const liveHistory: DailySong[] = data.map(mapDailySongRow);
 
-          // Merge live Supabase songs with curated collection so full library of 25 tracks is always accessible
-          const merged = [...liveHistory];
-          for (const s of CURATED_DAILY_SONGS) {
-            if (!merged.some((m) => m.dayNumber === s.dayNumber || m.song.title.toLowerCase() === s.song.title.toLowerCase())) {
-              merged.push(s);
+          // If the live archive already has substantial history, use it cleanly without mixing stale seed dates.
+          let result = [...liveHistory];
+          if (result.length < 10) {
+            for (const s of CURATED_DAILY_SONGS) {
+              if (!result.some((m) => m.dayNumber === s.dayNumber || m.date === s.date)) {
+                result.push(s);
+              }
             }
           }
-          merged.sort((a, b) => b.dayNumber - a.dayNumber);
+          result.sort((a, b) => b.dayNumber - a.dayNumber);
 
-          inMemoryDailySongs = merged;
-          saveLocalCache(CACHE_KEY_HISTORY, merged);
-          return merged;
+          inMemoryDailySongs = result;
+          saveLocalCache(CACHE_KEY_HISTORY, result);
+          return result;
         }
       } catch (e) {
         console.warn('[SongDataService] Failed to fetch live history from Supabase:', e);
@@ -154,45 +204,40 @@ export const SongDataService = {
     return inMemoryDailySongs.find((d) => d.dayNumber === dayNumber) ?? null;
   },
 
-  /**
-   * Curated featured tracks to explore and listen to immediately before searching.
-   */
   getFeaturedCatalog(): Song[] {
     return FEATURED_CATALOG_SONGS;
   },
 
   /**
-   * Search track catalog using secure server-side Spotify API proxy.
-   * Shields credentials and falls back gracefully to offline catalog.
+   * Search track catalog via admin server proxy (when reachable) with fast timeout,
+   * falling back seamlessly to direct live open music catalog search.
    */
   async searchCatalog(query: string): Promise<Song[]> {
-    if (!query || !query.trim()) return [];
+    const trimmed = query?.trim();
+    if (!trimmed) return [];
 
-    try {
-      const hostUri = Constants.expoConfig?.hostUri;
-      const hostIp = hostUri ? hostUri.split(':')[0] : null;
-      const apiHost =
-        hostIp && hostIp !== 'localhost' && hostIp !== '127.0.0.1'
-          ? hostIp
-          : Platform.OS === 'android'
-          ? '10.0.2.2'
-          : 'localhost';
-
-      const searchUrl = `http://${apiHost}:3001/api/spotify/search?q=${encodeURIComponent(query.trim())}`;
-      const res = await fetch(searchUrl);
-
-      if (res.ok) {
-        const json = await res.json();
-        if (Array.isArray(json?.tracks) && json.tracks.length > 0) {
-          return json.tracks;
+    const baseUrl = resolveSearchProxyBaseUrl();
+    if (baseUrl && Date.now() >= proxyUnreachableUntil) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2500);
+      try {
+        const searchUrl = `${baseUrl}/api/spotify/search?q=${encodeURIComponent(trimmed)}`;
+        const res = await fetch(searchUrl, { signal: controller.signal });
+        if (res.ok) {
+          const json = await res.json();
+          if (Array.isArray(json?.tracks) && json.tracks.length > 0) {
+            return json.tracks;
+          }
         }
+      } catch {
+        // Avoid repeated 2.5s stalls when local proxy isn't running
+        proxyUnreachableUntil = Date.now() + 60_000;
+      } finally {
+        clearTimeout(timeoutId);
       }
-    } catch (err) {
-      console.warn('[SongDataService] Server Spotify search proxy unavailable, falling back:', err);
     }
 
-    // Graceful offline fallback
-    return fallbackSpotifyProvider.searchTracks(query);
+    return fallbackSpotifyProvider.searchTracks(trimmed);
   },
 
   getActiveSubmissions(): Submission[] {
@@ -209,18 +254,21 @@ export const SongDataService = {
           .eq('status', 'queued')
           .maybeSingle();
 
-        if (data && !error) {
-          return {
-            id: data.id,
-            songId: data.song_id,
-            song: data.song,
-            userId: data.user_id,
-            submitterUsername: data.submitter_username,
-            submitterDisplayName: data.submitter_display_name,
-            submittedAt: data.submitted_at,
-            status: data.status,
-            note: data.note,
-          };
+        if (!error) {
+          if (data) {
+            return {
+              id: data.id,
+              songId: data.song_id,
+              song: data.song,
+              userId: data.user_id,
+              submitterUsername: data.submitter_username,
+              submitterDisplayName: data.submitter_display_name,
+              submittedAt: data.submitted_at,
+              status: data.status,
+              note: data.note,
+            };
+          }
+          return null;
         }
       } catch (e) {
         console.warn('[SongDataService] Error querying user submission:', e);
@@ -229,11 +277,6 @@ export const SongDataService = {
     return inMemorySubmissions.find((s) => s.userId === userId && s.status === 'queued') ?? null;
   },
 
-  /**
-   * Submits a song to the 365 queue.
-   * If Supabase is connected, calls the atomic submit_song stored procedure.
-   * If offline or in demo mode, validates via @365/core submissionRules.
-   */
   async submitSong(
     song: Song,
     user: UserProfile,
@@ -273,7 +316,6 @@ export const SongDataService = {
       }
     }
 
-    // Offline / Demo Fallback Mode
     const eligibility = validateSubmissionEligibility(
       user,
       song.id,
@@ -301,10 +343,9 @@ export const SongDataService = {
     return { success: true, submission: newSubmission };
   },
 
-  /**
-   * Submit an inappropriate song or user report.
-   */
-  async reportContent(report: Omit<Report, 'id' | 'createdAt' | 'status'>): Promise<{ success: boolean; reportId?: string }> {
+  async reportContent(
+    report: Omit<Report, 'id' | 'createdAt' | 'status'>
+  ): Promise<{ success: boolean; reportId?: string; error?: string }> {
     if (isSupabaseConfigured) {
       try {
         const { data, error } = await supabase.rpc('report_item', {
@@ -314,11 +355,14 @@ export const SongDataService = {
           p_notes: report.notes || null,
         });
 
-        if (!error && data?.success) {
+        if (error) {
+          return { success: false, error: error.message || 'Unable to submit report.' };
+        }
+        if (data?.success) {
           return { success: true, reportId: data.reportId };
         }
-      } catch (e) {
-        console.warn('[SongDataService] Report submission network error:', e);
+      } catch (e: any) {
+        return { success: false, error: e?.message || 'Network error submitting report.' };
       }
     }
 
@@ -332,9 +376,6 @@ export const SongDataService = {
     return { success: true, reportId: newReport.id };
   },
 
-  /**
-   * Retrieves array of liked daily song IDs stored locally.
-   */
   async getLikedSongIds(): Promise<string[]> {
     try {
       const stored = await AppStorage.getItem('365_liked_song_ids');
@@ -344,18 +385,12 @@ export const SongDataService = {
     }
   },
 
-  /**
-   * Returns true if a given song or daily release ID has been liked.
-   */
   async isSongLiked(id: string): Promise<boolean> {
     const list = await this.getLikedSongIds();
     return list.includes(id);
   },
 
-  /**
-   * Toggles like state for a daily song release.
-   */
-  async toggleLikeSong(dailyId: string): Promise<{ isLiked: boolean; newCount?: number }> {
+  async toggleLikeSong(dailyId: string): Promise<{ isLiked: boolean }> {
     let list = await this.getLikedSongIds();
     let isNowLiked = false;
 
@@ -371,29 +406,6 @@ export const SongDataService = {
       await AppStorage.setItem('365_liked_song_ids', JSON.stringify(list));
     } catch (e) {
       console.warn('[SongDataService] Error saving liked song:', e);
-    }
-
-    // Best-effort like sync to Supabase daily_songs
-    if (isSupabaseConfigured) {
-      try {
-        const { data: current } = await supabase
-          .from('daily_songs')
-          .select('like_count')
-          .eq('id', dailyId)
-          .maybeSingle();
-
-        const curCount = current?.like_count || 0;
-        const newCount = Math.max(0, curCount + (isNowLiked ? 1 : -1));
-
-        await supabase
-          .from('daily_songs')
-          .update({ like_count: newCount })
-          .eq('id', dailyId);
-
-        return { isLiked: isNowLiked, newCount };
-      } catch (err) {
-        console.warn('[SongDataService] Like count sync error:', err);
-      }
     }
 
     return { isLiked: isNowLiked };

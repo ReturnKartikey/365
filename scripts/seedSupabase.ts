@@ -2,17 +2,16 @@ import { CURATED_DAILY_SONGS } from '@365/core';
 import * as fs from 'fs';
 import * as path from 'path';
 
-// Helper to load .env
 function loadEnv() {
   const envPaths = [
-    path.resolve(__dirname, '../../../../.env'),
-    path.resolve(__dirname, '../../../.env'),
-    path.resolve(__dirname, '../../.env'),
     path.resolve(process.cwd(), '.env'),
+    path.resolve(__dirname, '../.env'),
+    path.resolve(__dirname, '../apps/admin/.env.local'),
+    path.resolve(__dirname, '../apps/mobile/.env'),
   ];
   for (const p of envPaths) {
     if (fs.existsSync(p)) {
-      const lines = fs.readFileSync(p, 'utf8').split('\n');
+      const lines = fs.readFileSync(p, 'utf8').split(/\r?\n/);
       for (const line of lines) {
         const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?\s*$/);
         if (match) {
@@ -20,24 +19,34 @@ function loadEnv() {
           let val = (match[2] || '').trim();
           if (val.startsWith('"') && val.endsWith('"')) val = val.slice(1, -1);
           if (val.startsWith("'") && val.endsWith("'")) val = val.slice(1, -1);
-          process.env[key] = val;
+          if (!process.env[key]) process.env[key] = val;
         }
       }
-      break;
     }
   }
 }
 
+function getTodayIstDateString(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
 loadEnv();
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://yhecwvbxhrpnzxxzsgbm.supabase.co';
-const serviceKey: string =
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.EXPO_PUBLIC_SUPABASE_SERVICE_ROLE_KEY ||
-  '';
+const supabaseUrl = (
+  process.env.SUPABASE_URL ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||
+  process.env.EXPO_PUBLIC_SUPABASE_URL ||
+  ''
+).replace(/\/+$/, '');
+const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
-if (!serviceKey) {
-  throw new Error('SUPABASE_SERVICE_ROLE_KEY environment variable is required.');
+if (!supabaseUrl || !serviceKey) {
+  throw new Error('SUPABASE_URL (or EXPO_PUBLIC_SUPABASE_URL) and SUPABASE_SERVICE_ROLE_KEY are required.');
 }
 
 async function main() {
@@ -50,15 +59,18 @@ async function main() {
     Prefer: 'resolution=merge-duplicates',
   };
 
-  // 1. Clear out bad placeholder records from editorial_fallback_pool
+  // 1. Clear out dummy placeholder records from editorial_fallback_pool
   console.log('[SeedSupabase] Removing dummy placeholder records from editorial_fallback_pool...');
-  await fetch(`${supabaseUrl}/rest/v1/editorial_fallback_pool?id=in.(fallback_01,fallback_02)`, {
+  const delRes = await fetch(`${supabaseUrl}/rest/v1/editorial_fallback_pool?id=in.(fallback_01,fallback_02)`, {
     method: 'DELETE',
     headers,
   });
+  if (!delRes.ok) {
+    console.warn('[SeedSupabase] Placeholder cleanup note:', await delRes.text());
+  }
 
-  // 2. Prepare 25 curated songs for editorial_fallback_pool
-  console.log('[SeedSupabase] Seeding 25 curated songs into editorial_fallback_pool...');
+  // 2. Seed curated songs into editorial_fallback_pool
+  console.log(`[SeedSupabase] Seeding ${CURATED_DAILY_SONGS.length} curated songs into editorial_fallback_pool...`);
   const poolRecords = CURATED_DAILY_SONGS.map((dailySong) => ({
     id: `fallback_${dailySong.song.providerSongId}`,
     song: dailySong.song,
@@ -68,30 +80,21 @@ async function main() {
 
   const poolRes = await fetch(`${supabaseUrl}/rest/v1/editorial_fallback_pool`, {
     method: 'POST',
-    headers: {
-      ...headers,
-      Prefer: 'resolution=merge-duplicates',
-    },
+    headers,
     body: JSON.stringify(poolRecords),
   });
 
   if (!poolRes.ok) {
-    const errText = await poolRes.text();
-    console.error('[SeedSupabase] Failed to seed editorial_fallback_pool:', errText);
-  } else {
-    console.log(`[SeedSupabase] Successfully seeded ${poolRecords.length} songs into editorial_fallback_pool.`);
+    throw new Error(`Failed to seed editorial_fallback_pool: ${await poolRes.text()}`);
   }
+  console.log(`[SeedSupabase] Seeded ${poolRecords.length} songs into editorial_fallback_pool.`);
 
-  // 3. Map the 25 curated songs to days leading up to today (October 7, 2026 = Day 54)
-  console.log('[SeedSupabase] Updating daily_songs archive with verified audio previews...');
-  // We align:
-  // Day 54: 2026-10-07 (Today)
-  // Day 53: 2026-10-06
-  // Day 52: 2026-10-05
-  // ... down to Day 30: 2026-09-13
-  const targetDay = 54;
-  const baseDate = new Date('2026-10-07T12:00:00Z');
+  // 3. Seed daily_songs archive anchored to today in IST
+  const todayStr = getTodayIstDateString();
+  const baseDate = new Date(`${todayStr}T12:00:00Z`);
+  const targetDay = CURATED_DAILY_SONGS.length;
 
+  console.log(`[SeedSupabase] Seeding ${CURATED_DAILY_SONGS.length} daily_songs ending on ${todayStr} (Day ${targetDay})...`);
   const dailySongRecords = CURATED_DAILY_SONGS.map((curated, idx) => {
     const dayNumber = targetDay - idx;
     const dateObj = new Date(baseDate);
@@ -115,22 +118,18 @@ async function main() {
 
   const dailyRes = await fetch(`${supabaseUrl}/rest/v1/daily_songs`, {
     method: 'POST',
-    headers: {
-      ...headers,
-      Prefer: 'resolution=merge-duplicates',
-    },
+    headers,
     body: JSON.stringify(dailySongRecords),
   });
 
   if (!dailyRes.ok) {
-    const errText = await dailyRes.text();
-    console.error('[SeedSupabase] Failed to upsert daily_songs:', errText);
-  } else {
-    console.log(`[SeedSupabase] Successfully seeded ${dailySongRecords.length} daily_songs (Day ${targetDay} down to Day ${targetDay - dailySongRecords.length + 1}).`);
+    throw new Error(`Failed to upsert daily_songs: ${await dailyRes.text()}`);
   }
+  console.log(
+    `[SeedSupabase] Seeded ${dailySongRecords.length} daily_songs (Day ${targetDay} down to Day 1).`
+  );
 
-  // 4. Update config table to set last_day_number = 54
-  console.log('[SeedSupabase] Updating config table last_day_number to 54...');
+  // 4. Update config table
   const configRes = await fetch(`${supabaseUrl}/rest/v1/config?id=eq.app`, {
     method: 'PATCH',
     headers,
@@ -141,10 +140,9 @@ async function main() {
   });
 
   if (!configRes.ok) {
-    const errText = await configRes.text();
-    console.warn('[SeedSupabase] Config update note:', errText);
+    console.warn('[SeedSupabase] Config update note:', await configRes.text());
   } else {
-    console.log('[SeedSupabase] Config table updated successfully.');
+    console.log(`[SeedSupabase] Config table updated (last_day_number=${targetDay}).`);
   }
 
   console.log('[SeedSupabase] Seeding completed successfully!');

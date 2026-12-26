@@ -1,5 +1,7 @@
 import { getAdminServiceClient, isSupabaseConfigured } from './supabase';
 
+const EXPO_PUSH_TOKEN_REGEX = /^Expo(nent)?PushToken\[.+\]$/;
+
 export interface DailyReleasePushParams {
   dayNumber: number;
   song: {
@@ -8,6 +10,7 @@ export interface DailyReleasePushParams {
     artist: string;
     album?: string;
     albumArt?: string;
+    artworkUrl?: string;
   };
   submitterId?: string | null;
   submitterUsername?: string | null;
@@ -28,8 +31,8 @@ export interface ExpoPushMessage {
 export const PushDispatcher = {
   /**
    * Dispatches push notifications for a new daily release:
-   * 1. Community ritual alert to all subscribed listeners.
-   * 2. Dedicated submitter alert if the song came from a community queue submission.
+   * 1. Dedicated submitter alert if the song came from a community queue submission.
+   * 2. Community ritual alert to all other subscribed listeners.
    */
   async dispatchDailyRelease(params: DailyReleasePushParams): Promise<{
     success: boolean;
@@ -38,6 +41,7 @@ export const PushDispatcher = {
     errors?: string[];
   }> {
     const { dayNumber, song, submitterId } = params;
+    const artworkUrl = song.artworkUrl || song.albumArt;
     const errors: string[] = [];
     let communityTokensSent = 0;
     let submitterNotified = false;
@@ -61,36 +65,37 @@ export const PushDispatcher = {
         return { success: false, communityTokensSent: 0, submitterNotified: false, errors };
       }
 
-      const communityTokens: string[] = [];
-      const submitterTokens: string[] = [];
+      const communityTokens = new Set<string>();
+      const submitterTokens = new Set<string>();
 
       for (const u of users || []) {
-        const tokens: string[] = u.push_tokens || [];
-        if (!tokens.length) continue;
+        const rawTokens: string[] = Array.isArray(u.push_tokens) ? u.push_tokens : [];
+        const validTokens = rawTokens.filter(
+          (t) =>
+            typeof t === 'string' &&
+            EXPO_PUSH_TOKEN_REGEX.test(t) &&
+            !t.startsWith('ExponentPushToken[expo_')
+        );
+        if (!validTokens.length) continue;
 
-        // Check user's notification preference for dailyRelease
         const prefs = u.notification_prefs || {};
         const dailySubscribed =
           prefs.dailyRelease !== false && prefs.daily_release !== false;
+        const isSubmitter = Boolean(submitterId && u.id === submitterId);
+        const songSubscribed =
+          prefs.songSelected !== false && prefs.song_selected !== false;
 
-        if (dailySubscribed) {
-          communityTokens.push(...tokens);
-        }
-
-        // Check if this user is the submitter
-        if (submitterId && u.id === submitterId) {
-          const songSubscribed =
-            prefs.songSelected !== false && prefs.song_selected !== false;
-          if (songSubscribed) {
-            submitterTokens.push(...tokens);
-          }
+        if (isSubmitter && songSubscribed) {
+          validTokens.forEach((t) => submitterTokens.add(t));
+        } else if (dailySubscribed) {
+          validTokens.forEach((t) => communityTokens.add(t));
         }
       }
 
       // 2. Dispatch Submitter Alert if queued song was chosen
-      if (submitterTokens.length > 0) {
+      if (submitterTokens.size > 0) {
         const submitterMessage: ExpoPushMessage = {
-          to: submitterTokens,
+          to: Array.from(submitterTokens),
           title: "🎉 Your song was chosen as today's 365!",
           subtitle: 'Community Queue Selection',
           body: `"${song.title}" by ${song.artist} is now playing for the entire 365 community today.`,
@@ -104,7 +109,7 @@ export const PushDispatcher = {
             songId: song.id,
             songTitle: song.title,
             artist: song.artist,
-            artworkUrl: song.albumArt,
+            artworkUrl,
           },
         };
 
@@ -114,9 +119,8 @@ export const PushDispatcher = {
       }
 
       // 3. Dispatch Community Ritual Alert to all listeners
-      if (communityTokens.length > 0) {
-        // Filter out duplicates
-        const uniqueTokens = Array.from(new Set(communityTokens));
+      if (communityTokens.size > 0) {
+        const uniqueTokens = Array.from(communityTokens);
         communityTokensSent = uniqueTokens.length;
 
         const communityMessage: ExpoPushMessage = {
@@ -134,7 +138,7 @@ export const PushDispatcher = {
             songId: song.id,
             songTitle: song.title,
             artist: song.artist,
-            artworkUrl: song.albumArt,
+            artworkUrl,
           },
         };
 
@@ -143,7 +147,7 @@ export const PushDispatcher = {
       }
 
       console.info(
-        `[PushDispatcher] Dispatched release Day ${dayNumber}: ${communityTokensSent} community listeners, submitter notified: ${submitterNotified}`
+        `[PushDispatcher] Dispatched release Day ${dayNumber}: ${communityTokensSent} community listener(s), submitter notified: ${submitterNotified}`
       );
 
       return {
@@ -164,15 +168,13 @@ export const PushDispatcher = {
   },
 
   /**
-   * Sends batches of push messages via the Expo Push API.
+   * Sends batches of push messages via the Expo Push API and checks ticket errors.
    */
   async sendExpoPush(messages: ExpoPushMessage[]): Promise<{ success: boolean; error?: string }> {
     try {
-      // Flatten messages if "to" is an array
       const flattened: any[] = [];
       for (const m of messages) {
         if (Array.isArray(m.to)) {
-          // Expo accepts up to 100 recipients per message or batch
           const chunkSize = 90;
           for (let i = 0; i < m.to.length; i += chunkSize) {
             const chunk = m.to.slice(i, i + chunkSize);
@@ -188,7 +190,7 @@ export const PushDispatcher = {
       const response = await fetch('https://exp.host/--/api/v2/push/send', {
         method: 'POST',
         headers: {
-          'Accept': 'application/json',
+          Accept: 'application/json',
           'Accept-Encoding': 'gzip, deflate',
           'Content-Type': 'application/json',
         },
@@ -200,6 +202,15 @@ export const PushDispatcher = {
         return {
           success: false,
           error: data?.errors?.[0]?.message || `HTTP ${response.status} from Expo Push API`,
+        };
+      }
+
+      const tickets = Array.isArray(data?.data) ? data.data : [];
+      const failedTickets = tickets.filter((t: any) => t?.status === 'error');
+      if (failedTickets.length > 0) {
+        return {
+          success: false,
+          error: `${failedTickets.length} Expo push ticket(s) failed: ${failedTickets[0]?.message || 'Unknown ticket error'}`,
         };
       }
 

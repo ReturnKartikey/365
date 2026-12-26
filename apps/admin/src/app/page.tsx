@@ -35,7 +35,11 @@ function formatEditorialDate(dateStr?: string) {
 export default function AdminOverviewPage() {
   const [stats, setStats] = useState<AdminStats>(AdminDataService.getStats());
   const [todaySong, setTodaySong] = useState<DailySong | undefined>(AdminDataService.getTodaySong());
-  const [historySongs, setHistorySongs] = useState<DailySong[]>(AdminDataService.getDailySongs().slice(1));
+  const [historySongs, setHistorySongs] = useState<DailySong[]>(() => {
+    const initial = AdminDataService.getDailySongs();
+    const today = AdminDataService.getTodaySong();
+    return initial.filter((d) => d.id !== today?.id);
+  });
   const [isReleasing, setIsReleasing] = useState(false);
   const [releaseStatus, setReleaseStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -54,7 +58,7 @@ export default function AdminOverviewPage() {
       ]);
       setStats(liveStats);
       setTodaySong(liveToday);
-      setHistorySongs(liveDaily.slice(1));
+      setHistorySongs(liveDaily.filter((d) => d.id !== liveToday?.id));
     } catch (e) {
       console.warn('Failed to refresh admin data:', e);
     }
@@ -173,7 +177,7 @@ export default function AdminOverviewPage() {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 text-xs font-mono text-muted">
             <div className="flex items-center space-x-1.5 text-cream/90">
               <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-              <span>Day {todaySong?.dayNumber || 60} of 365</span>
+              <span>Day {todaySong?.dayNumber ?? '—'} of 365</span>
             </div>
             <span className="text-border">/</span>
             <div className="flex items-center space-x-1.5">
@@ -224,21 +228,27 @@ export default function AdminOverviewPage() {
             <div className="relative group">
               {todaySong && (
                 <>
-                  {/* The Physical Vinyl Record (slides out smoothly and spins when playing) */}
+                  {/* The Physical Vinyl Record (outer slides out, inner spins so transforms never conflict) */}
                   <div
-                    className={`absolute top-2 bottom-2 w-64 h-64 sm:w-72 sm:h-72 rounded-full bg-[#0d0e11] border border-white/10 vinyl-grooves vinyl-reflection -z-10 transition-all duration-700 ease-out flex items-center justify-center ${
+                    className={`absolute top-2 bottom-2 w-64 h-64 sm:w-72 sm:h-72 -z-10 transition-all duration-700 ease-out ${
                       isTodayPlaying
-                        ? 'translate-x-28 sm:translate-x-36 shadow-2xl animate-vinyl-spin'
+                        ? 'translate-x-28 sm:translate-x-36'
                         : 'translate-x-6 group-hover:translate-x-12 opacity-80'
                     }`}
                   >
-                    {/* Vinyl Center Spindle Label */}
-                    <div className="w-24 h-24 rounded-full bg-gradient-to-tr from-primary-container via-surface-elevated to-primary/40 border border-white/15 flex flex-col items-center justify-center p-2 text-center shadow-inner">
-                      <span className="text-[7px] font-mono uppercase tracking-[0.2em] text-cream/70">365 Master</span>
-                      <span className="text-[9px] font-serif font-bold text-cream truncate max-w-[70px]">
-                        Day {todaySong.dayNumber}
-                      </span>
-                      <div className="w-3 h-3 rounded-full bg-[#121316] border border-white/20 mt-1" />
+                    <div
+                      className={`w-full h-full rounded-full bg-[#0d0e11] border border-white/10 vinyl-grooves vinyl-reflection shadow-2xl flex items-center justify-center ${
+                        isTodayPlaying ? 'animate-vinyl-spin' : ''
+                      }`}
+                    >
+                      {/* Vinyl Center Spindle Label */}
+                      <div className="w-24 h-24 rounded-full bg-gradient-to-tr from-primary-container via-surface-elevated to-primary/40 border border-white/15 flex flex-col items-center justify-center p-2 text-center shadow-inner">
+                        <span className="text-[7px] font-mono uppercase tracking-[0.2em] text-cream/70">365 Master</span>
+                        <span className="text-[9px] font-serif font-bold text-cream truncate max-w-[70px]">
+                          Day {todaySong.dayNumber}
+                        </span>
+                        <div className="w-3 h-3 rounded-full bg-[#121316] border border-white/20 mt-1" />
+                      </div>
                     </div>
                   </div>
 
@@ -319,7 +329,7 @@ export default function AdminOverviewPage() {
             {/* Status Badge & Publication Meta */}
             <div className="flex flex-wrap items-center gap-3">
               <span className="px-3 py-1 rounded-full text-[10px] font-mono font-bold tracking-widest uppercase bg-primary/20 text-primary border border-primary/40">
-                DAY {todaySong?.dayNumber || 60} · ON-AIR
+                DAY {todaySong?.dayNumber ?? '—'} · ON-AIR
               </span>
               <span className="text-xs font-mono text-muted">
                 {todaySong?.date} · 7:00 PM IST Synchronized Ritual
@@ -469,6 +479,11 @@ export default function AdminOverviewPage() {
                       <span className="font-bold text-primary">DAY {daily.dayNumber}</span>
                       <span>•</span>
                       <span>{daily.date}</span>
+                      {daily.status === 'scheduled' && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber/15 text-amber border border-amber/30 uppercase tracking-wider font-bold text-[9px]">
+                          Scheduled
+                        </span>
+                      )}
                     </div>
                     <h4 className="text-sm font-semibold text-cream truncate">{daily.song.title}</h4>
                     <p className="text-xs text-muted truncate">{daily.song.artist}</p>

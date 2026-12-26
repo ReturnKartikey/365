@@ -209,6 +209,7 @@ export class SpotifyProvider implements MusicProvider {
 
   private cachedAccessToken: string | null = null;
   private tokenExpiresAt: number = 0;
+  private spotifyBlockedUntil: number = 0;
 
   constructor(config: SpotifyConfig = {}) {
     this.clientId = config.clientId;
@@ -235,6 +236,10 @@ export class SpotifyProvider implements MusicProvider {
     }
 
     const now = Date.now();
+    if (now < this.spotifyBlockedUntil) {
+      return null;
+    }
+
     if (this.cachedAccessToken && now < this.tokenExpiresAt - 60_000) {
       return this.cachedAccessToken;
     }
@@ -298,6 +303,9 @@ export class SpotifyProvider implements MusicProvider {
           if (items.length > 0) {
             return items.map((track) => this.mapSpotifyTrack(track));
           }
+        } else if (response.status === 403) {
+          this.spotifyBlockedUntil = Date.now() + 10 * 60_000;
+          console.warn('[SpotifyProvider] Spotify API returned 403 Forbidden; using open music catalog for 10m.');
         }
       } catch (err) {
         console.warn('[SpotifyProvider] Spotify API search error, falling back to open music catalog:', err);
@@ -329,7 +337,7 @@ export class SpotifyProvider implements MusicProvider {
     const token = await this.getAccessToken();
     if (token) {
       try {
-        const response = await this.customFetch(`https://api.spotify.com/v1/tracks/${cleanTrackId}`, {
+        const response = await this.customFetch(`https://api.spotify.com/v1/tracks/${encodeURIComponent(cleanTrackId)}`, {
           headers: {
             Authorization: `Bearer ${token}`,
           },
@@ -337,6 +345,8 @@ export class SpotifyProvider implements MusicProvider {
         if (response.ok) {
           const track = (await response.json()) as SpotifyTrackItem;
           return this.mapSpotifyTrack(track);
+        } else if (response.status === 403) {
+          this.spotifyBlockedUntil = Date.now() + 10 * 60_000;
         }
       } catch {}
     }
@@ -344,7 +354,7 @@ export class SpotifyProvider implements MusicProvider {
     // 2. Try live open music catalog lookup
     try {
       let data: any = null;
-      const lookupUrl = `https://itunes.apple.com/lookup?id=${cleanTrackId}`;
+      const lookupUrl = `https://itunes.apple.com/lookup?id=${encodeURIComponent(cleanTrackId)}`;
       if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         try {
           data = await fetchItunesJsonp(lookupUrl);

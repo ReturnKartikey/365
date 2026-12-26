@@ -132,17 +132,22 @@ export const HookPlayButton: React.FC<HookPlayButtonProps> = ({
     if (isPlaying) {
       await pausePlayback();
     } else {
-      setIsPlaying(true);
       const current = currentProgressRef.current;
-
       const previewUrl = song.metadata?.previewUrl || (song as any).previewUrl;
+
       if (previewUrl) {
-        await GlobalAudioService.playPreview(previewUrl, (status) => {
+        const ok = await GlobalAudioService.playPreview(previewUrl, (status) => {
           if (status.didJustFinish) {
             stopPlayback();
           }
         });
+        if (!ok) {
+          setIsPlaying(false);
+          return;
+        }
       }
+
+      setIsPlaying(true);
       startAnimationLoop(current);
     }
   };

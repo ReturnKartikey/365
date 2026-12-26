@@ -113,26 +113,37 @@ ALTER TABLE public.editorial_fallback_pool ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.reports ENABLE ROW LEVEL SECURITY;
 
 -- 3.1 daily_songs RLS: Everyone (including guests) can read published songs
+DROP POLICY IF EXISTS "Public read daily_songs" ON public.daily_songs;
 CREATE POLICY "Public read daily_songs"
   ON public.daily_songs FOR SELECT
   USING (true);
 
 -- 3.2 config RLS: Public read
+DROP POLICY IF EXISTS "Public read config" ON public.config;
 CREATE POLICY "Public read config"
   ON public.config FOR SELECT
   USING (true);
 
+-- 3.2b Non-recursive SECURITY DEFINER admin check helper (prevents RLS infinite recursion)
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS BOOLEAN AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.users WHERE id = auth.uid() AND is_admin = true
+  );
+$$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp;
+
 -- 3.3 users RLS: Private data secured (users can only read their own row, admins can view all)
+DROP POLICY IF EXISTS "Public read user profiles" ON public.users;
+DROP POLICY IF EXISTS "Users read own profile or admin reads all" ON public.users;
 CREATE POLICY "Users read own profile or admin reads all"
   ON public.users FOR SELECT
-  USING (
-    auth.uid() = id 
-    OR EXISTS (SELECT 1 FROM public.users WHERE id = auth.uid() AND is_admin = true)
-  );
+  USING (auth.uid() = id OR public.is_admin());
 
+DROP POLICY IF EXISTS "Users can update their own profile" ON public.users;
 CREATE POLICY "Users can update their own profile"
   ON public.users FOR UPDATE
-  USING (auth.uid() = id);
+  USING (auth.uid() = id)
+  WITH CHECK (auth.uid() = id);
 
 -- 3.3c Privilege Escalation Protection: Block non-service-role clients from modifying roles
 CREATE OR REPLACE FUNCTION public.protect_user_roles()
@@ -171,23 +182,21 @@ CREATE OR REPLACE VIEW public.profiles WITH (security_invoker = false) AS
 GRANT SELECT ON public.profiles TO anon, authenticated;
 
 -- 3.4 submissions RLS: Users can view their own submissions; admins can view all
+DROP POLICY IF EXISTS "Users can view own submissions" ON public.submissions;
 CREATE POLICY "Users can view own submissions"
   ON public.submissions FOR SELECT
-  USING (
-    auth.uid() = user_id 
-    OR EXISTS (SELECT 1 FROM public.users WHERE id = auth.uid() AND is_admin = true)
-  );
+  USING (auth.uid() = user_id OR public.is_admin());
 
--- 3.5 reports RLS: Anyone can submit a report; only admins can view
+-- 3.5 reports RLS: Authenticated users can submit a report; only admins can view
+DROP POLICY IF EXISTS "Authenticated users can submit reports" ON public.reports;
 CREATE POLICY "Authenticated users can submit reports"
   ON public.reports FOR INSERT
-  WITH CHECK (true);
+  WITH CHECK (auth.uid() IS NOT NULL);
 
+DROP POLICY IF EXISTS "Admins can view reports" ON public.reports;
 CREATE POLICY "Admins can view reports"
   ON public.reports FOR SELECT
-  USING (
-    EXISTS (SELECT 1 FROM public.users WHERE id = auth.uid() AND is_admin = true)
-  );
+  USING (public.is_admin());
 
 -- ==============================================================================
 -- 4. Stored Procedures & Business Logic (Security Definer)
@@ -209,16 +218,19 @@ BEGIN
   ELSE
     -- Extract Google name/email or generate clean handle
     v_display_name := COALESCE(
-      NEW.raw_user_meta_data->>'full_name',
-      NEW.raw_user_meta_data->>'name',
+      NULLIF(trim(NEW.raw_user_meta_data->>'full_name'), ''),
+      NULLIF(trim(NEW.raw_user_meta_data->>'name'), ''),
       split_part(COALESCE(NEW.email, 'listener'), '@', 1)
     );
     v_username := lower(regexp_replace(
       COALESCE(NEW.raw_user_meta_data->>'preferred_username', split_part(COALESCE(NEW.email, 'listener'), '@', 1)),
       '[^a-zA-Z0-9_]', '', 'g'
     ));
-    -- Ensure uniqueness if exists
-    IF EXISTS (SELECT 1 FROM public.users WHERE username = v_username) THEN
+    IF v_username IS NULL OR length(v_username) < 2 THEN
+      v_username := 'listener_' || substring(NEW.id::text from 1 for 6);
+    END IF;
+    -- Ensure uniqueness if exists (excluding this user's own row)
+    IF EXISTS (SELECT 1 FROM public.users WHERE username = v_username AND id <> NEW.id) THEN
       v_username := v_username || '_' || substring(NEW.id::text from 1 for 4);
     END IF;
   END IF;
@@ -252,10 +264,10 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
--- Trigger to execute on auth.users creation
+-- Trigger only on identity field changes (not every login/token refresh)
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
-  AFTER INSERT OR UPDATE ON auth.users
+  AFTER INSERT OR UPDATE OF email, raw_user_meta_data, is_anonymous ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
 -- 4.2 Submit Song Atomic Transaction Logic
@@ -271,7 +283,8 @@ DECLARE
   v_is_explicit BOOLEAN;
   v_allow_explicit BOOLEAN;
   v_submission_id UUID;
-  v_cooldown_cutoff TIMESTAMPTZ;
+  v_dup_days INTEGER;
+  v_timezone TEXT;
 BEGIN
   v_user_id := auth.uid();
   IF v_user_id IS NULL THEN
@@ -314,17 +327,21 @@ BEGIN
     RAISE EXCEPTION 'This song is already queued by another listener in the community.';
   END IF;
 
-  -- Rule 5: 30-Day Duplicate Prevention in Daily Songs
+  -- Rule 5: Duplicate Prevention in Daily Songs (reads config.duplication_window_days)
+  SELECT allow_explicit, duplication_window_days, timezone
+  INTO v_allow_explicit, v_dup_days, v_timezone
+  FROM public.config WHERE id = 'app';
+
+  v_dup_days := COALESCE(v_dup_days, 30);
   IF EXISTS (
     SELECT 1 FROM public.daily_songs 
     WHERE song_id = v_song_id 
-      AND date >= (CURRENT_DATE - INTERVAL '30 days')
+      AND date >= ((timezone(COALESCE(v_timezone, 'Asia/Kolkata'), now()))::date - v_dup_days)
   ) THEN
-    RAISE EXCEPTION 'This song was already featured on 365 within the last 30 days. Please pick a different track.';
+    RAISE EXCEPTION 'This song was already featured on 365 within the last % days. Please pick a different track.', v_dup_days;
   END IF;
 
   -- Rule 6: Explicit Content Check
-  SELECT allow_explicit INTO v_allow_explicit FROM public.config WHERE id = 'app';
   v_is_explicit := COALESCE((p_song->'metadata'->>'isExplicit')::boolean, false);
   IF v_is_explicit AND NOT COALESCE(v_allow_explicit, false) THEN
     RAISE EXCEPTION 'Explicit tracks are not permitted under the 365 listening policy.';
@@ -346,7 +363,7 @@ BEGIN
     p_song,
     v_user.username,
     v_user.display_name,
-    p_note,
+    NULLIF(left(trim(COALESCE(p_note, '')), 280), ''),
     'queued',
     now()
   )
@@ -389,34 +406,55 @@ DECLARE
   v_submission_record public.submissions%ROWTYPE;
   v_fallback_record public.editorial_fallback_pool%ROWTYPE;
   v_published_doc public.daily_songs%ROWTYPE;
+  v_has_scheduled BOOLEAN := false;
 BEGIN
-  -- 1. Determine target date (IST date: UTC + 5:30)
-  v_target_date := COALESCE(p_target_date, (timezone('Asia/Kolkata', now()))::date);
+  -- 1. Determine target date (using configured timezone, default IST)
+  SELECT * INTO v_config FROM public.config WHERE id = 'app';
+  v_target_date := COALESCE(p_target_date, (timezone(COALESCE(v_config.timezone, 'Asia/Kolkata'), now()))::date);
   v_target_date_str := to_char(v_target_date, 'YYYY-MM-DD');
 
   -- 2. Idempotency Check: Don't publish twice on the same day
   SELECT * INTO v_published_doc FROM public.daily_songs WHERE date = v_target_date;
-  IF FOUND AND v_published_doc.status = 'published' THEN
-    RETURN jsonb_build_object(
-      'success', true,
-      'alreadyPublished', true,
-      'song', v_published_doc.song,
-      'message', 'Song already published for ' || v_target_date_str
-    );
+  IF FOUND THEN
+    IF v_published_doc.status = 'published' THEN
+      RETURN jsonb_build_object(
+        'success', true,
+        'alreadyPublished', true,
+        'date', v_target_date_str,
+        'dayNumber', v_published_doc.day_number,
+        'song', v_published_doc.song,
+        'submitterId', v_published_doc.submitter_id,
+        'submitterUsername', v_published_doc.submitter_username,
+        'message', 'Song already published for ' || v_target_date_str
+      );
+    ELSIF v_published_doc.status = 'scheduled' THEN
+      v_has_scheduled := true;
+    END IF;
   END IF;
 
-  -- 3. Fetch Config & Next Day Number
-  SELECT * INTO v_config FROM public.config WHERE id = 'app';
-  v_next_day_number := COALESCE(v_config.last_day_number, 47) + 1;
+  -- 3. Compute Next Day Number safely
+  SELECT GREATEST(COALESCE(v_config.last_day_number, 0), COALESCE(MAX(day_number), 0)) + 1
+  INTO v_next_day_number
+  FROM public.daily_songs;
 
   -- 4. Selection Priority 1: Admin pre-scheduled song for today
-  IF FOUND AND v_published_doc.status = 'scheduled' THEN
+  IF v_has_scheduled THEN
     v_selected_song := v_published_doc.song;
     v_song_id := v_published_doc.song_id;
     v_submitter_id := v_published_doc.submitter_id;
     v_submitter_username := v_published_doc.submitter_username;
     v_submitter_display_name := v_published_doc.submitter_display_name;
     v_next_day_number := v_published_doc.day_number;
+
+    IF v_submitter_id IS NOT NULL THEN
+      UPDATE public.users 
+      SET stats = jsonb_set(
+        COALESCE(stats, '{}'::jsonb), 
+        '{songs_featured}', 
+        to_jsonb(COALESCE((stats->>'songs_featured')::int, 0) + 1)
+      ) 
+      WHERE id = v_submitter_id;
+    END IF;
   ELSE
     -- Priority 2: Oldest queued community submission (FIFO)
     SELECT * INTO v_submission_record 
@@ -509,15 +547,16 @@ BEGIN
     status = 'published',
     published_at = now();
 
-  -- 6. Increment Last Day Number in Config
+  -- 6. Increment Last Day Number in Config (never move backwards)
   UPDATE public.config 
   SET 
-    last_day_number = v_next_day_number,
+    last_day_number = GREATEST(COALESCE(last_day_number, 0), v_next_day_number),
     updated_at = now() 
   WHERE id = 'app';
 
   RETURN jsonb_build_object(
     'success', true,
+    'alreadyPublished', false,
     'date', v_target_date_str,
     'dayNumber', v_next_day_number,
     'song', v_selected_song,
@@ -542,6 +581,14 @@ RETURNS JSONB AS $$
 DECLARE
   v_report_id UUID;
 BEGIN
+  IF p_target_type NOT IN ('song', 'user') THEN
+    RAISE EXCEPTION 'Invalid report target type.';
+  END IF;
+
+  IF p_reason IS NULL OR length(trim(p_reason)) < 3 THEN
+    RAISE EXCEPTION 'Please provide a reason for this report.';
+  END IF;
+
   INSERT INTO public.reports (
     reporter_id,
     target_type,
@@ -552,9 +599,9 @@ BEGIN
   ) VALUES (
     auth.uid(),
     p_target_type,
-    p_target_id,
-    p_reason,
-    p_notes,
+    left(COALESCE(NULLIF(trim(p_target_id), ''), 'unknown'), 200),
+    left(trim(p_reason), 500),
+    NULLIF(left(trim(COALESCE(p_notes, '')), 500), ''),
     'pending'
   )
   RETURNING id INTO v_report_id;

@@ -95,6 +95,15 @@ export function M3NotificationBanner() {
     notification.artworkUrl ||
     'https://i.scdn.co/image/ab67616d0000b27341ad669e4bf67119e34e5672';
 
+  const handleOpen = () => {
+    dismiss();
+    if (notification.dayNumber) {
+      router.push(`/share/${notification.dayNumber}`);
+    } else {
+      router.push('/(tabs)');
+    }
+  };
+
   return (
     <Animated.View style={[styles.container, animatedStyle]}>
       <TouchableOpacity
@@ -107,10 +116,7 @@ export function M3NotificationBanner() {
             borderRadius: shapes.extraLarge || 24,
           },
         ]}
-        onPress={() => {
-          dismiss();
-          router.push('/(tabs)');
-        }}
+        onPress={handleOpen}
       >
         {/* Top Header Pill: Brand & Timestamp (Android 14/15 Material You Heads-Up Style) */}
         <View style={styles.headerRow}>
@@ -122,7 +128,7 @@ export function M3NotificationBanner() {
           </View>
           <View style={styles.dot} />
           <Text style={[styles.timeText, { color: colors.onSurfaceVariant }]}>
-            7:00 PM IST • Today
+            {notification.subtitle || '7:00 PM IST • Today'}
           </Text>
           <TouchableOpacity
             style={styles.closeBtn}
@@ -173,10 +179,7 @@ export function M3NotificationBanner() {
         <View style={styles.actionRow}>
           <TouchableOpacity
             style={[styles.listenBtn, { backgroundColor: colors.primary }]}
-            onPress={() => {
-              dismiss();
-              router.push('/(tabs)');
-            }}
+            onPress={handleOpen}
           >
             <Play size={12} color={colors.onPrimary} fill={colors.onPrimary} />
             <Text style={[styles.listenBtnText, { color: colors.onPrimary }]}>

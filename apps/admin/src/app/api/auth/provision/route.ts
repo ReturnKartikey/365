@@ -5,7 +5,7 @@ export async function OPTIONS() {
   return new NextResponse(null, {
     status: 200,
     headers: {
-      'Access-Control-Allow-Origin': process.env.ADMIN_ALLOWED_ORIGIN || 'http://localhost:3000',
+      'Access-Control-Allow-Origin': process.env.ADMIN_ALLOWED_ORIGIN || 'http://localhost:3001',
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-admin-secret',
     },
@@ -65,9 +65,21 @@ export async function POST(req: Request) {
 
     const devPassword = `365Auth!${cleanUsername}`;
 
-    // Check if user already exists
-    const { data: listData } = await adminClient.auth.admin.listUsers();
-    const existing = listData?.users?.find((u) => u.email?.toLowerCase() === cleanEmail);
+    // Check if user already exists (paginate through admin user list)
+    let existing: any = null;
+    for (let page = 1; page <= 20; page++) {
+      const { data: listData, error: listErr } = await adminClient.auth.admin.listUsers({
+        page,
+        perPage: 100,
+      });
+      if (listErr) break;
+      const match = listData?.users?.find((u) => u.email?.toLowerCase() === cleanEmail);
+      if (match) {
+        existing = match;
+        break;
+      }
+      if (!listData?.users || listData.users.length < 100) break;
+    }
 
     let userId: string;
     if (existing) {
@@ -102,7 +114,7 @@ export async function POST(req: Request) {
       .maybeSingle();
 
     if (!dbUser) {
-      await adminClient.from('users').insert({
+      const { error: insertErr } = await adminClient.from('users').insert({
         id: userId,
         email: cleanEmail,
         username: cleanUsername,
@@ -114,6 +126,9 @@ export async function POST(req: Request) {
         push_tokens: [],
         stats: { songs_featured: 0, listening_streak: 1, total_submissions: 0 },
       });
+      if (insertErr) {
+        return NextResponse.json({ error: insertErr.message }, { status: 500 });
+      }
     }
 
     return NextResponse.json(

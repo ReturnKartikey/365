@@ -120,5 +120,6 @@ export interface AppConfig {
   releaseTime: string; // "19:00" default (7:00 PM)
   timezone: string;    // "Asia/Kolkata" default
   lastDayNumber: number;
+  allowExplicit?: boolean;
   maintenanceMode?: boolean;
 }

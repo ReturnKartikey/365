@@ -20,10 +20,17 @@ import {
 export default function QueuePage() {
   const [submissions, setSubmissions] = useState<Submission[]>(AdminDataService.getSubmissions());
   const [searchFilter, setSearchFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'queued' | 'selected' | 'removed'>('all');
   const [currentPlayingUri, setCurrentPlayingUri] = useState<string | null>(null);
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const noticeTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const showNotice = (type: 'success' | 'error', text: string) => {
+    setActionNotice({ type, text });
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setActionNotice(null), 4000);
+  };
 
   const loadSubmissions = async () => {
     try {
@@ -71,32 +78,44 @@ export default function QueuePage() {
       setCurrentPlayingUri(null);
     };
 
+    audio.onerror = () => {
+      setCurrentPlayingUri(null);
+    };
+
     audio.play().catch(() => {
       setCurrentPlayingUri(null);
     });
   };
 
   const handleRemove = async (id: string, title: string) => {
-    if (confirm(`Remove "${title}" from the community queue?`)) {
+    if (!confirm(`Remove "${title}" from the community queue?`)) return;
+    try {
       await AdminDataService.removeSubmission(id, 'Declined by curator');
-      setActionNotice(`Removed "${title}" from queue.`);
-      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-      noticeTimerRef.current = setTimeout(() => setActionNotice(null), 3500);
+      showNotice('success', `Removed "${title}" from queue.`);
       await loadSubmissions();
+    } catch (e: any) {
+      showNotice('error', e?.message || `Failed to remove "${title}".`);
     }
   };
 
   const handleBanUser = async (userId: string, username: string) => {
-    if (confirm(`Suspend user @${username} and remove all their submissions?`)) {
+    if (!confirm(`Suspend user @${username} and remove all their submissions?`)) return;
+    try {
       await AdminDataService.banUser(userId);
-      setActionNotice(`User @${username} suspended.`);
-      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-      noticeTimerRef.current = setTimeout(() => setActionNotice(null), 3500);
+      showNotice('success', `User @${username} suspended.`);
       await loadSubmissions();
+    } catch (e: any) {
+      showNotice('error', e?.message || `Failed to suspend @${username}.`);
     }
   };
 
   const filtered = submissions.filter((s) => {
+    if (statusFilter === 'removed') {
+      if (s.status !== 'removed' && s.status !== 'rejected') return false;
+    } else if (statusFilter !== 'all' && s.status !== statusFilter) {
+      return false;
+    }
+
     const q = searchFilter.toLowerCase();
     return (
       s.song.title.toLowerCase().includes(q) ||
@@ -136,11 +155,34 @@ export default function QueuePage() {
         </div>
       </div>
 
+      {/* Status Filter Pills */}
+      <div className="flex flex-wrap items-center gap-2 -mt-4">
+        {(['all', 'queued', 'selected', 'removed'] as const).map((tab) => (
+          <button
+            key={tab}
+            onClick={() => setStatusFilter(tab)}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-mono uppercase tracking-wider border transition ${
+              statusFilter === tab
+                ? 'bg-primary/20 text-primary border-primary/40 font-semibold'
+                : 'bg-surface border-border text-muted hover:text-cream'
+            }`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
       {/* Action Notification */}
       {actionNotice && (
-        <div className="p-4 rounded-2xl bg-surface-container border border-primary/40 text-cream text-xs flex items-center space-x-3">
-          <CheckCircle2 className="w-4 h-4 text-primary shrink-0" />
-          <span>{actionNotice}</span>
+        <div
+          className={`p-4 rounded-2xl border text-xs flex items-center space-x-3 ${
+            actionNotice.type === 'error'
+              ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+              : 'bg-surface-container border-primary/40 text-cream'
+          }`}
+        >
+          <CheckCircle2 className={`w-4 h-4 shrink-0 ${actionNotice.type === 'error' ? 'text-rose-400' : 'text-primary'}`} />
+          <span>{actionNotice.text}</span>
         </div>
       )}
 

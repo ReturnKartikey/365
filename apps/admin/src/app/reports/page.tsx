@@ -1,12 +1,20 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AdminDataService } from '../../lib/adminData';
 import { Report } from '@365/core';
-import { ShieldCheck, Flag, CheckCircle, XCircle, AlertTriangle } from 'lucide-react';
+import { ShieldCheck, Flag, CheckCircle, XCircle, AlertTriangle, AlertCircle } from 'lucide-react';
 
 export default function ReportsPage() {
   const [reports, setReports] = useState<Report[]>(AdminDataService.getReports());
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const showNotice = (type: 'success' | 'error', text: string) => {
+    setNotice({ type, text });
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setNotice(null), 4000);
+  };
 
   const loadReports = async () => {
     try {
@@ -19,18 +27,30 @@ export default function ReportsPage() {
 
   useEffect(() => {
     loadReports();
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
   }, []);
 
   const handleResolve = async (id: string, action: 'dismissed' | 'resolved') => {
-    await AdminDataService.resolveReport(id, action, `Actioned by curator as ${action}`);
-    await loadReports();
+    try {
+      await AdminDataService.resolveReport(id, action, `Actioned by curator as ${action}`);
+      showNotice('success', `Report marked as ${action}.`);
+      await loadReports();
+    } catch (e: any) {
+      showNotice('error', e?.message || `Failed to update report.`);
+    }
   };
 
   const handleBanReportedUser = async (userId: string, reportId: string) => {
-    if (confirm(`Suspend user ${userId} and remove all associated submissions?`)) {
+    if (!confirm(`Suspend user ${userId} and remove all associated submissions?`)) return;
+    try {
       await AdminDataService.banUser(userId);
       await AdminDataService.resolveReport(reportId, 'resolved', 'User banned for policy violation');
+      showNotice('success', `User ${userId} suspended and report resolved.`);
       await loadReports();
+    } catch (e: any) {
+      showNotice('error', e?.message || 'Failed to suspend user.');
     }
   };
 
@@ -49,6 +69,23 @@ export default function ReportsPage() {
           Review community reports regarding explicit lyrics, inappropriate submissions, spam, or metadata errors.
         </p>
       </div>
+
+      {notice && (
+        <div
+          className={`p-4 rounded-2xl border text-xs flex items-center space-x-3 ${
+            notice.type === 'error'
+              ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+              : 'bg-surface-container border-primary/40 text-cream'
+          }`}
+        >
+          {notice.type === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          ) : (
+            <CheckCircle className="w-4 h-4 text-primary shrink-0" />
+          )}
+          <span>{notice.text}</span>
+        </div>
+      )}
 
       <div className="bg-surface border border-border rounded-3xl overflow-hidden divide-y divide-border/80">
         {reports.length === 0 ? (
@@ -96,7 +133,7 @@ export default function ReportsPage() {
 
               {/* Action Buttons */}
               {report.status === 'pending' && (
-                <div className="flex items-center space-x-2.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                   <button
                     onClick={() => handleResolve(report.id, 'dismissed')}
                     className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-surface-container hover:bg-surface-elevated text-muted hover:text-cream border border-border transition flex items-center"

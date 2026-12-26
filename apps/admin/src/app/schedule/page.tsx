@@ -22,13 +22,18 @@ function ScheduleContent() {
   const [dailySongs, setDailySongs] = useState<DailySong[]>(AdminDataService.getDailySongs());
   const [submissions, setSubmissions] = useState<Submission[]>(AdminDataService.getSubmissions());
   const [selectedDate, setSelectedDate] = useState(() => {
-    const tomorrow = new Date(Date.now() + 86400000);
-    return tomorrow.toISOString().split('T')[0];
+    const tomorrowIst = new Date(Date.now() + 86400000);
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(tomorrowIst);
   });
   const [searchCatalogQuery, setSearchCatalogQuery] = useState('');
   const [catalogResults, setCatalogResults] = useState<Song[]>([]);
   const [isSearching, setIsSearching] = useState(false);
-  const [notification, setNotification] = useState<string | null>(null);
+  const [notification, setNotification] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Audition audio player
   const [currentPlayingUri, setCurrentPlayingUri] = useState<string | null>(null);
@@ -85,9 +90,19 @@ function ScheduleContent() {
       setCurrentPlayingUri(null);
     };
 
+    audio.onerror = () => {
+      setCurrentPlayingUri(null);
+    };
+
     audio.play().catch(() => {
       setCurrentPlayingUri(null);
     });
+  };
+
+  const showNotice = (type: 'success' | 'error', text: string) => {
+    setNotification({ type, text });
+    if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
+    notifTimerRef.current = setTimeout(() => setNotification(null), 4000);
   };
 
   const handleSearchCatalog = async (e: React.FormEvent) => {
@@ -98,33 +113,44 @@ function ScheduleContent() {
     try {
       const results = await AdminDataService.searchCatalog(searchCatalogQuery);
       setCatalogResults(results);
+    } catch (err: any) {
+      showNotice('error', err?.message || 'Failed to search catalog.');
     } finally {
       setIsSearching(false);
     }
   };
 
   const handleScheduleFromQueue = async (sub: Submission) => {
-    await AdminDataService.scheduleSongForDate(selectedDate, sub.song, {
-      id: sub.userId,
-      username: sub.submitterUsername,
-      displayName: sub.submitterDisplayName,
-    });
-    await loadData();
-    setNotification(`Scheduled "${sub.song.title}" for ${selectedDate}`);
-    if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
-    notifTimerRef.current = setTimeout(() => setNotification(null), 4000);
+    try {
+      await AdminDataService.scheduleSongForDate(
+        selectedDate,
+        sub.song,
+        {
+          id: sub.userId,
+          username: sub.submitterUsername,
+          displayName: sub.submitterDisplayName,
+        },
+        sub.id
+      );
+      await loadData();
+      showNotice('success', `Scheduled "${sub.song.title}" for ${selectedDate}`);
+    } catch (err: any) {
+      showNotice('error', err?.message || `Failed to schedule "${sub.song.title}".`);
+    }
   };
 
   const handleScheduleFromCatalog = async (song: Song) => {
-    await AdminDataService.scheduleSongForDate(selectedDate, song, {
-      id: 'admin_curator',
-      username: 'editorial_desk',
-      displayName: '365 Editorial',
-    });
-    await loadData();
-    setNotification(`Scheduled editorial release "${song.title}" for ${selectedDate}`);
-    if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
-    notifTimerRef.current = setTimeout(() => setNotification(null), 4000);
+    try {
+      await AdminDataService.scheduleSongForDate(selectedDate, song, {
+        id: 'admin_curator',
+        username: '365editorial',
+        displayName: '365 Editorial',
+      });
+      await loadData();
+      showNotice('success', `Scheduled editorial release "${song.title}" for ${selectedDate}`);
+    } catch (err: any) {
+      showNotice('error', err?.message || `Failed to schedule "${song.title}".`);
+    }
   };
 
   const existingForDate = dailySongs.find((d) => d.date === selectedDate);
@@ -146,9 +172,15 @@ function ScheduleContent() {
       </div>
 
       {notification && (
-        <div className="bg-surface-container border border-primary/40 text-cream px-4 py-3 rounded-2xl text-xs flex items-center">
-          <Check className="w-4 h-4 mr-2 text-primary" />
-          {notification}
+        <div
+          className={`border px-4 py-3 rounded-2xl text-xs flex items-center ${
+            notification.type === 'error'
+              ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+              : 'bg-surface-container border-primary/40 text-cream'
+          }`}
+        >
+          <Check className={`w-4 h-4 mr-2 ${notification.type === 'error' ? 'text-rose-400' : 'text-primary'}`} />
+          {notification.text}
         </div>
       )}
 
@@ -207,7 +239,12 @@ function ScheduleContent() {
           </div>
 
           <div className="space-y-3">
-            {submissions
+            {submissions.filter((s) => s.status === 'queued').length === 0 ? (
+              <div className="p-8 text-center rounded-2xl bg-surface-container/60 border border-border-subtle text-xs text-muted">
+                No queued community submissions right now. Use Spotify Master Search to slot an editorial pick.
+              </div>
+            ) : (
+              submissions
               .filter((s) => s.status === 'queued')
               .map((sub) => {
                 const isPlayingThis = currentPlayingUri === sub.song.metadata?.previewUrl;
@@ -226,7 +263,7 @@ function ScheduleContent() {
                         <img
                           src={sub.song.artworkUrl}
                           alt=""
-                          className="w-13 h-13 rounded-xl object-cover bg-surface-elevated"
+                          className="w-14 h-14 rounded-xl object-cover bg-surface-elevated"
                         />
                         {sub.song.metadata?.previewUrl && (
                           <button
@@ -244,7 +281,7 @@ function ScheduleContent() {
                         <div className="flex items-center space-x-1.5">
                           <h4 className="text-xs font-semibold text-cream truncate">{sub.song.title}</h4>
                           {isPreselected && (
-                            <span className="text-[9px] font-mono uppercase tracking-wider text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.2 rounded shrink-0">
+                            <span className="text-[9px] font-mono uppercase tracking-wider text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded shrink-0">
                               Selected
                             </span>
                           )}
@@ -263,7 +300,8 @@ function ScheduleContent() {
                     </button>
                   </div>
                 );
-              })}
+              })
+            )}
           </div>
         </div>
 
@@ -310,7 +348,7 @@ function ScheduleContent() {
                       <img
                         src={song.artworkUrl}
                         alt=""
-                        className="w-13 h-13 rounded-xl object-cover bg-surface-elevated"
+                        className="w-14 h-14 rounded-xl object-cover bg-surface-elevated"
                       />
                       {song.metadata?.previewUrl && (
                         <button

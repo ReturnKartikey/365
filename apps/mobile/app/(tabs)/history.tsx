@@ -26,13 +26,18 @@ export default function HistoryScreen() {
   const [playingSongId, setPlayingSongId] = useState<string | null>(null);
 
   useEffect(() => {
-    SongDataService.fetchLiveHistory().then((items) => {
-      if (items && items.length > 0) {
-        setHistoryItems(items);
-      }
+    let active = true;
+    SongDataService.hydrateFromCache().then(({ history }) => {
+      if (active && history?.length) setHistoryItems(history);
+      SongDataService.fetchLiveHistory().then((items) => {
+        if (active && items && items.length > 0) {
+          setHistoryItems(items);
+        }
+      });
     });
 
     return () => {
+      active = false;
       GlobalAudioService.stop().catch(() => {});
     };
   }, []);
@@ -65,15 +70,19 @@ export default function HistoryScreen() {
     if (playingSongId === song.id) {
       await GlobalAudioService.pause();
       setPlayingSongId(null);
-    } else {
-      setPlayingSongId(song.id);
-      if (song.song.metadata?.previewUrl) {
-        await GlobalAudioService.playPreview(song.song.metadata.previewUrl, (status) => {
-          if (status.didJustFinish) {
-            setPlayingSongId(null);
-          }
-        });
+      return;
+    }
+
+    const previewUrl = song.song.metadata?.previewUrl;
+    if (!previewUrl) return;
+
+    const ok = await GlobalAudioService.playPreview(previewUrl, (status) => {
+      if (status.didJustFinish) {
+        setPlayingSongId(null);
       }
+    });
+    if (ok) {
+      setPlayingSongId(song.id);
     }
   };
 

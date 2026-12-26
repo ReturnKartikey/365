@@ -25,28 +25,41 @@ export default function TodayScreen() {
   const router = useRouter();
 
   const [todayData, setTodayData] = useState<DailySong>(SongDataService.getTodaySong());
-  const isNewRelease = todayData?.date === new Date().toISOString().split('T')[0];
+  const todayIst = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const isNewRelease = todayData?.date === todayIst;
   const [isLiked, setIsLiked] = useState(false);
 
   useEffect(() => {
-    // 1. Initial instant load from cache
-    const song = SongDataService.getTodaySong();
-    setTodayData(song);
-    if (song?.song?.metadata?.palette?.dominant) {
-      setSeedColor(song.song.metadata.palette.dominant);
-    }
-    SongDataService.isSongLiked(song.id).then(setIsLiked);
+    let active = true;
 
-    // 2. Background fetch live song from Supabase
-    SongDataService.fetchLiveTodaySong().then((liveSong) => {
-      if (liveSong && liveSong.id !== song.id) {
-        setTodayData(liveSong);
-        if (liveSong.song?.metadata?.palette?.dominant) {
-          setSeedColor(liveSong.song.metadata.palette.dominant);
-        }
-        SongDataService.isSongLiked(liveSong.id).then(setIsLiked);
+    const applySong = (song: DailySong) => {
+      if (!active || !song) return;
+      setTodayData(song);
+      if (song.song?.metadata?.palette?.dominant) {
+        setSeedColor(song.song.metadata.palette.dominant);
       }
+      SongDataService.isSongLiked(song.id).then((liked) => {
+        if (active) setIsLiked(liked);
+      });
+    };
+
+    // 1. Instant hydrate from persistent local cache
+    SongDataService.hydrateFromCache().then(({ today }) => {
+      if (today) applySong(today);
+      // 2. Background refresh from Supabase
+      SongDataService.fetchLiveTodaySong().then((liveSong) => {
+        if (liveSong) applySong(liveSong);
+      });
     });
+
+    return () => {
+      active = false;
+    };
   }, [setSeedColor]);
 
   const handleToggleLike = async () => {
@@ -86,8 +99,11 @@ export default function TodayScreen() {
     'January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December'
   ];
-  const day = dateParts.length === 3 ? parseInt(dateParts[2], 10) : 30;
-  const monthName = dateParts.length === 3 ? monthNames[parseInt(dateParts[1], 10) - 1] || 'September' : 'September';
+  const fallbackDate = new Date();
+  const day = dateParts.length === 3 ? parseInt(dateParts[2], 10) : fallbackDate.getDate();
+  const monthName = dateParts.length === 3
+    ? monthNames[parseInt(dateParts[1], 10) - 1] || monthNames[fallbackDate.getMonth()]
+    : monthNames[fallbackDate.getMonth()];
   const monthDayDate = `${day} ${monthName}`;
 
   return (

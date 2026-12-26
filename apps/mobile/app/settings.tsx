@@ -33,7 +33,16 @@ export default function SettingsScreen() {
 
   // Acknowledgment toast state
   const [showToast, setShowToast] = useState(false);
+  const [toastTitle, setToastTitle] = useState('Submitted');
   const [toastMessage, setToastMessage] = useState('');
+
+  const handleClose = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)');
+    }
+  };
 
   const handleToggleDailyNotification = (val: boolean) => {
     updateNotificationPrefs({ dailyRelease: val });
@@ -50,18 +59,37 @@ export default function SettingsScreen() {
 
   const handleSendReport = async () => {
     if (!reportReason.trim()) return;
+    const todaySong = SongDataService.getTodaySong();
 
-    await SongDataService.reportContent({
+    const res = await SongDataService.reportContent({
       reporterId: user?.id || 'anonymous',
       targetType: reportTarget,
-      targetId: 'current_daily_song',
+      targetId: todaySong?.songId || todaySong?.id || 'current_daily_song',
       reason: reportReason.trim(),
     });
 
+    if (!res.success) {
+      setToastTitle('Report Failed');
+      setToastMessage(res.error || 'Could not submit report. Please sign in and try again.');
+      setShowToast(true);
+      return;
+    }
+
     setReportReason('');
     setShowReportModal(false);
+    setToastTitle('Submitted');
     setToastMessage('Report submitted. Thank you for keeping 365 safe.');
     setShowToast(true);
+  };
+
+  const handleTestNotification = (type: 'daily_release' | 'song_selected') => {
+    const todaySong = SongDataService.getTodaySong();
+    NotificationService.triggerTestNotification(type, {
+      dayNumber: todaySong?.dayNumber,
+      songTitle: todaySong?.song?.title,
+      artist: todaySong?.song?.artist,
+      artworkUrl: todaySong?.song?.artworkUrl,
+    });
   };
 
   return (
@@ -80,8 +108,9 @@ export default function SettingsScreen() {
           Settings
         </Text>
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={handleClose}
           style={[styles.closeBtn, { backgroundColor: colors.surfaceContainerHigh }]}
+          accessibilityLabel="Close settings"
         >
           <X size={20} color={colors.onSurface} />
         </TouchableOpacity>
@@ -315,7 +344,7 @@ export default function SettingsScreen() {
                 borderColor: colors.outlineVariant,
                 gap: 8,
               }}
-              onPress={() => NotificationService.triggerTestNotification('daily_release')}
+              onPress={() => handleTestNotification('daily_release')}
               activeOpacity={0.8}
             >
               <Sparkles size={16} color={colors.primary} />
@@ -344,7 +373,7 @@ export default function SettingsScreen() {
                 borderColor: colors.outlineVariant,
                 gap: 8,
               }}
-              onPress={() => NotificationService.triggerTestNotification('song_selected')}
+              onPress={() => handleTestNotification('song_selected')}
               activeOpacity={0.8}
             >
               <Bell size={16} color={colors.onSurface} />
@@ -570,7 +599,7 @@ export default function SettingsScreen() {
       {/* Material You 3 Acknowledgment Toast with Animated Tick */}
       <M3Toast
         visible={showToast}
-        title="Submitted"
+        title={toastTitle}
         message={toastMessage}
         onDismiss={() => setShowToast(false)}
       />

@@ -70,8 +70,9 @@ One song. Every day. Listen here: ${shareUrl}`;
       {/* Top Bar with Close Button */}
       <View style={styles.topBar}>
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
           style={[styles.closeButton, { backgroundColor: colors.surfaceContainerHigh }]}
+          accessibilityLabel="Close share card"
         >
           <X size={20} color={colors.onSurface} />
         </TouchableOpacity>

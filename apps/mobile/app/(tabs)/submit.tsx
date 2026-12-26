@@ -52,22 +52,33 @@ export default function SubmitScreen() {
   useEffect(() => {
     if (!searchQuery.trim()) {
       setSearchResults([]);
+      setIsSearching(false);
       return;
     }
 
+    let cancelled = false;
     const timer = setTimeout(async () => {
       setIsSearching(true);
       try {
         const results = await SongDataService.searchCatalog(searchQuery);
-        setSearchResults(results);
+        if (!cancelled) {
+          setSearchResults(results);
+        }
       } catch (e) {
-        console.error('Search catalog error:', e);
+        if (!cancelled) {
+          console.error('Search catalog error:', e);
+        }
       } finally {
-        setIsSearching(false);
+        if (!cancelled) {
+          setIsSearching(false);
+        }
       }
     }, 280);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [searchQuery]);
 
   // Curated 25 songs to explore and listen immediately
@@ -112,16 +123,17 @@ export default function SubmitScreen() {
       if (!ok) {
         setHookStatus('idle');
         setHookPlayingId(null);
+        return;
       }
+
+      hookTimerRef.current = setTimeout(async () => {
+        await stopSongHook();
+        setHookStatus('completed');
+      }, durationSeconds * 1000);
     } else {
       setHookStatus('idle');
       setHookPlayingId(null);
     }
-
-    hookTimerRef.current = setTimeout(async () => {
-      await stopSongHook();
-      setHookStatus('completed');
-    }, durationSeconds * 1000);
   };
 
   const handleTogglePlay = async (song: Song, e?: any) => {

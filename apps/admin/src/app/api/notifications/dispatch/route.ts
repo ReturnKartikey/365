@@ -1,13 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
-import { getAdminServiceClient } from '../../../../lib/supabase';
+import { getAdminServiceClient, supabaseUrl, supabaseAnonKey } from '../../../../lib/supabase';
 import { PushDispatcher } from '../../../../lib/pushDispatcher';
 
 export async function OPTIONS() {
   return new NextResponse(null, {
     status: 200,
     headers: {
-      'Access-Control-Allow-Origin': process.env.ADMIN_ALLOWED_ORIGIN || 'http://localhost:3000',
+      'Access-Control-Allow-Origin': process.env.ADMIN_ALLOWED_ORIGIN || 'http://localhost:3001',
       'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     },
@@ -20,7 +20,6 @@ export async function OPTIONS() {
  * 2. OR has verified admin session cookies (user.app_metadata.is_admin === true)
  */
 async function isAuthorizedCaller(req: NextRequest): Promise<boolean> {
-  // Check webhook bearer token
   const authHeader = req.headers.get('Authorization') || req.headers.get('authorization');
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.substring(7).trim();
@@ -30,20 +29,17 @@ async function isAuthorizedCaller(req: NextRequest): Promise<boolean> {
     }
   }
 
-  // Check admin session cookies
+  if (!supabaseUrl || !supabaseAnonKey) return false;
+
   try {
-    const supabase = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://yhecwvbxhrpnzxxzsgbm.supabase.co',
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
-      {
-        cookies: {
-          getAll() {
-            return req.cookies.getAll();
-          },
-          setAll() {},
+    const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+      cookies: {
+        getAll() {
+          return req.cookies.getAll();
         },
-      }
-    );
+        setAll() {},
+      },
+    });
     const { data: { user } } = await supabase.auth.getUser();
     if (user && user.app_metadata?.is_admin) {
       return true;
@@ -93,22 +89,31 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let pushResult = {
+    let pushResult: {
+      communityTokensSent: number;
+      submitterNotified: boolean;
+      errors?: string[];
+    } = {
       communityTokensSent: 0,
       submitterNotified: false,
     };
 
-    // 2. Dispatch push notifications if release succeeded and was not previously published
-    if (releaseData?.success && releaseData?.song) {
+    // 2. Dispatch push notifications ONLY if newly published (never duplicate!)
+    if (releaseData?.success && !releaseData?.alreadyPublished && releaseData?.song) {
       const pushRes = await PushDispatcher.dispatchDailyRelease({
         dayNumber: releaseData.dayNumber,
-        song: releaseData.song,
-        submitterUsername: releaseData.submitterUsername,
+        song: {
+          ...releaseData.song,
+          artworkUrl: releaseData.song.artworkUrl || releaseData.song.albumArt,
+        },
+        submitterId: releaseData.submitterId || null,
+        submitterUsername: releaseData.submitterUsername || null,
       });
 
       pushResult = {
         communityTokensSent: pushRes.communityTokensSent,
         submitterNotified: pushRes.submitterNotified,
+        errors: pushRes.errors,
       };
     }
 
@@ -119,7 +124,9 @@ export async function POST(req: NextRequest) {
         push: pushResult,
         message: releaseData?.alreadyPublished
           ? 'Song was already published today. Push dispatch skipped.'
-          : `Release executed for Day ${releaseData?.dayNumber}. Push notifications dispatched.`,
+          : pushResult.errors?.length
+          ? `Release executed for Day ${releaseData?.dayNumber}, with push warning: ${pushResult.errors[0]}`
+          : `Release executed for Day ${releaseData?.dayNumber}. Sent to ${pushResult.communityTokensSent} listener(s).`,
       },
       { status: 200 }
     );

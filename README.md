@@ -143,12 +143,15 @@ cp .env.example .env
 Fill in your Supabase credentials:
 
 ```env
-SUPABASE_URL=https://<your-project-ref>.supabase.co
-SUPABASE_ANON_KEY=<your-anon-key>
+EXPO_PUBLIC_SUPABASE_URL=https://<your-project-ref>.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=<your-anon-key>
+NEXT_PUBLIC_SUPABASE_URL=https://<your-project-ref>.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<your-anon-key>
 SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
+CRON_SECRET=<long-random-secret>
 ```
 
-Also copy to `apps/mobile/.env` for the mobile app.
+Also copy the public `EXPO_PUBLIC_*` variables to `apps/mobile/.env` and the `NEXT_PUBLIC_*` + server secrets to `apps/admin/.env.local`. Never expose `SUPABASE_SERVICE_ROLE_KEY` or `SPOTIFY_CLIENT_SECRET` via `EXPO_PUBLIC_*` or `NEXT_PUBLIC_*`.
 
 ### 4. (Optional) Spotify API
 
@@ -200,7 +203,7 @@ The core ritual: every day at **7:00 PM IST**, one song is published for the ent
 
 1. **`pg_cron` (Primary)** — A PostgreSQL cron job inside Supabase calls `execute_daily_release()` at 13:30 UTC daily. Zero infrastructure needed.
 
-2. **GitHub Actions (Failsafe)** — [`.github/workflows/daily-release.yml`](.github/workflows/daily-release.yml) runs at 13:35 UTC as a backup. Requires `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` as repository secrets.
+2. **GitHub Actions (Failsafe)** — [`.github/workflows/daily-release.yml`](.github/workflows/daily-release.yml) runs at 13:35 UTC as a backup. Requires `SUPABASE_URL` (or `EXPO_PUBLIC_SUPABASE_URL`) and `SUPABASE_SERVICE_ROLE_KEY` as repository secrets.
 
 3. **CLI (Manual)** — For testing or emergency releases:
    ```bash

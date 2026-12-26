@@ -17,9 +17,14 @@ function AdminLoginForm() {
   const [errorMessage, setErrorMessage] = useState<string | null>(
     errorParam === 'unauthorized'
       ? 'Access Denied: Your account does not possess administrator privileges.'
+      : errorParam === 'unconfigured'
+      ? 'Server Error: Supabase environment variables are missing in apps/admin/.env.local.'
+      : errorParam === 'unavailable'
+      ? 'Database Unreachable: Supabase project could not be reached. Check if your project is paused or offline.'
       : null
   );
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const redirectTimerRef = React.useRef<NodeJS.Timeout | null>(null);
 
   // Check if session already exists
   useEffect(() => {
@@ -27,7 +32,11 @@ function AdminLoginForm() {
       if (user && user.app_metadata?.is_admin) {
         router.replace(redirectPath);
       }
-    });
+    }).catch(() => {});
+
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
   }, [redirectPath, router]);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -63,7 +72,7 @@ function AdminLoginForm() {
       }
 
       setSuccessMessage('Curator verified. Launching master console...');
-      setTimeout(() => {
+      redirectTimerRef.current = setTimeout(() => {
         router.refresh();
         router.push(redirectPath);
       }, 500);

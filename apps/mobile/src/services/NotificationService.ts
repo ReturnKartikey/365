@@ -3,7 +3,9 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { AppStorage } from './storage';
 
-// Safe selective loaders from expo-notifications (strictly avoiding PushTokenManager / ExpoPushTokenManager)
+const EXPO_PUSH_TOKEN_REGEX = /^Expo(nent)?PushToken\[.+\]$/;
+
+// Safe selective loaders from expo-notifications (avoiding ExpoPushTokenManager in Expo Go)
 let scheduleNotificationAsync: any = null;
 let setNotificationChannelAsync: any = null;
 let setNotificationHandler: any = null;
@@ -39,7 +41,6 @@ if (Platform.OS !== 'web') {
   }
 }
 
-// 1. Configure foreground notification presentation behavior so notifications ALWAYS show in phone's notification panel
 if (setNotificationHandler) {
   try {
     setNotificationHandler({
@@ -72,18 +73,20 @@ export interface InAppNotificationEvent {
 type InAppListener = (event: InAppNotificationEvent) => void;
 const inAppListeners = new Set<InAppListener>();
 
+function isValidRemoteExpoToken(token: unknown): token is string {
+  return (
+    typeof token === 'string' &&
+    EXPO_PUSH_TOKEN_REGEX.test(token) &&
+    !token.startsWith('ExponentPushToken[expo_')
+  );
+}
+
 export const NotificationService = {
-  /**
-   * Subscribe to in-app heads-up notification events (optional).
-   */
   subscribeInApp(listener: InAppListener): () => void {
     inAppListeners.add(listener);
     return () => inAppListeners.delete(listener);
   },
 
-  /**
-   * Directly emit an in-app heads-up notification event.
-   */
   emitInApp(event: InAppNotificationEvent): void {
     inAppListeners.forEach((fn) => {
       try {
@@ -94,11 +97,7 @@ export const NotificationService = {
     });
   },
 
-  /**
-   * Initializes notification channels on Android and requests OS permissions for native notification panel.
-   */
   async initialize(): Promise<void> {
-    // 1. Request OS notification permissions (Android 13+ & iOS) so notifications appear in status bar / shade
     if (requestPermissionsAsync) {
       try {
         const existing = (await getPermissionsAsync?.()) || { status: 'undetermined' };
@@ -111,14 +110,12 @@ export const NotificationService = {
       }
     }
 
-    // 2. Configure Android notification channels with MAX importance
     if (Platform.OS === 'android' && setNotificationChannelAsync) {
       try {
-        // Channel 1: Daily 365 community release ritual (7:00 PM IST)
         await setNotificationChannelAsync('daily-release', {
           name: 'Daily Song Release',
           description: 'Community daily song drop at 7:00 PM IST',
-          importance: 5, // AndroidImportance.MAX
+          importance: 5,
           vibrationPattern: [0, 250, 250, 250],
           lightColor: '#E09F3E',
           sound: 'default',
@@ -127,11 +124,10 @@ export const NotificationService = {
           showBadge: true,
         });
 
-        // Channel 2: Submitter notification when their track is chosen
         await setNotificationChannelAsync('song-selected', {
           name: 'Song Selected Alert',
           description: 'Alert when your submitted track is chosen as the daily 365',
-          importance: 5, // AndroidImportance.MAX
+          importance: 5,
           vibrationPattern: [0, 200, 100, 200],
           lightColor: '#E09F3E',
           sound: 'default',
@@ -146,58 +142,58 @@ export const NotificationService = {
   },
 
   /**
-   * Requests user notification permission and retrieves device Expo Push Token.
-   * If a userId is supplied, registers the token in Supabase public.users table.
+   * Requests notification permission and obtains a real Expo Push Token on physical standalone builds.
+   * Synthetic/placeholder identifiers are never uploaded to Supabase push_tokens.
    */
   async registerForPushNotifications(userId?: string): Promise<string | null> {
     try {
+      if (Platform.OS === 'web') return null;
+
       if (requestPermissionsAsync) {
         try {
-          await requestPermissionsAsync();
-        } catch (e) {}
+          const existing = (await getPermissionsAsync?.()) || { status: 'undetermined' };
+          if (existing.status !== 'granted') {
+            const res = await requestPermissionsAsync();
+            if (res?.status !== 'granted') return null;
+          }
+        } catch {}
       }
 
       const isExpoGo =
         Constants.appOwnership === 'expo' ||
         Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 
-      // Default identifier token
-      let token = `ExponentPushToken[expo_${Platform.OS}_${userId ? userId.substring(0, 8) : 'device'}_${Date.now().toString(36)}]`;
+      if (isExpoGo) {
+        return null;
+      }
 
-      // In standalone APK on physical device, attempt real Expo Push Token
-      if (!isExpoGo && Platform.OS !== 'web') {
-        try {
-          const Notifications = require('expo-notifications');
-          const projectId = Constants.expoConfig?.extra?.eas?.projectId;
-          const pushTokenData = await Notifications.getExpoPushTokenAsync(
-            projectId ? { projectId } : undefined
-          );
-          if (pushTokenData?.data) {
-            token = pushTokenData.data;
+      try {
+        const Notifications = require('expo-notifications');
+        const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+        const pushTokenData = await Notifications.getExpoPushTokenAsync(
+          projectId ? { projectId } : undefined
+        );
+        const token = pushTokenData?.data;
+        if (isValidRemoteExpoToken(token)) {
+          await AppStorage.setItem(PUSH_TOKEN_STORAGE_KEY, token);
+          if (userId && isSupabaseConfigured) {
+            await this.syncPushTokenToSupabase(userId, token);
           }
-        } catch (realTokenErr) {
-          console.info('[NotificationService] Using device token identifier:', realTokenErr);
+          return token;
         }
+      } catch (realTokenErr) {
+        console.info('[NotificationService] Real Expo push token unavailable:', realTokenErr);
       }
 
-      await AppStorage.setItem(PUSH_TOKEN_STORAGE_KEY, token);
-
-      if (userId && isSupabaseConfigured) {
-        await this.syncPushTokenToSupabase(userId, token);
-      }
-
-      return token;
+      return null;
     } catch (error) {
       console.warn('[NotificationService] registerForPushNotifications error:', error);
       return null;
     }
   },
 
-  /**
-   * Appends push token to public.users.push_tokens array in Supabase.
-   */
   async syncPushTokenToSupabase(userId: string, token: string): Promise<void> {
-    if (!isSupabaseConfigured || !userId || !token) return;
+    if (!isSupabaseConfigured || !userId || !isValidRemoteExpoToken(token)) return;
 
     try {
       const { data: userRecord, error: fetchErr } = await supabase
@@ -211,7 +207,9 @@ export const NotificationService = {
         return;
       }
 
-      const existingTokens: string[] = userRecord?.push_tokens || [];
+      const existingTokens: string[] = Array.isArray(userRecord?.push_tokens)
+        ? userRecord.push_tokens.filter(isValidRemoteExpoToken)
+        : [];
       if (!existingTokens.includes(token)) {
         const updatedTokens = [...existingTokens, token];
         const { error: updateErr } = await supabase
@@ -224,8 +222,6 @@ export const NotificationService = {
 
         if (updateErr) {
           console.warn('[NotificationService] Failed to update push tokens in Supabase:', updateErr);
-        } else {
-          console.info('[NotificationService] Registered push token in Supabase for user:', userId);
         }
       }
     } catch (e) {
@@ -234,7 +230,7 @@ export const NotificationService = {
   },
 
   /**
-   * Triggers a native system notification directly in the phone's native notification panel / shade.
+   * Triggers an immediate local notification (native notification shade + in-app banner on web/foreground).
    */
   async triggerTestNotification(
     type: 'daily_release' | 'song_selected',
@@ -245,13 +241,13 @@ export const NotificationService = {
       artworkUrl?: string;
     }
   ): Promise<void> {
-    const dayNumber = options?.dayNumber || 54;
-    const songTitle = options?.songTitle || 'Texas Sun';
-    const artist = options?.artist || 'Leon Bridges & Khruangbin';
+    const dayNumber = options?.dayNumber;
+    const songTitle = options?.songTitle || 'Today’s Track';
+    const artist = options?.artist || '365 Community';
 
     const title =
       type === 'daily_release'
-        ? `🎧 Today's 365 is here. Day ${dayNumber} has arrived.`
+        ? `🎧 Today's 365 is here${dayNumber ? `. Day ${dayNumber} has arrived.` : '.'}`
         : `🎉 Your song was chosen as today's 365!`;
 
     const body =
@@ -260,6 +256,19 @@ export const NotificationService = {
         : `"${songTitle}" by ${artist} is now playing for the entire 365 community.`;
 
     const channelId = type === 'daily_release' ? 'daily-release' : 'song-selected';
+
+    // Always emit in-app heads-up banner so testing works cleanly on web & foregrounded devices
+    this.emitInApp({
+      id: `test_${Date.now()}`,
+      type,
+      title,
+      subtitle: type === 'daily_release' ? '7:00 PM IST • Today' : 'Community Selection',
+      body,
+      dayNumber,
+      songTitle,
+      artist,
+      artworkUrl: options?.artworkUrl,
+    });
 
     if (scheduleNotificationAsync) {
       try {
@@ -273,9 +282,8 @@ export const NotificationService = {
             color: '#E09F3E',
             badge: 1,
           },
-          trigger: null, // null trigger forces immediate delivery to the phone's native notification panel!
+          trigger: null,
         });
-        console.info('[NotificationService] Successfully posted to phone native notification panel:', title);
       } catch (e) {
         console.warn('[NotificationService] Error scheduling native notification:', e);
       }
